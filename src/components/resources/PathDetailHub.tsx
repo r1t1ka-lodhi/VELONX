@@ -1,11 +1,12 @@
 'use client';
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import React, { useState } from 'react';
 import { ArrowLeft, Compass, CheckCircle2, Circle, ExternalLink, Calendar, Timer, Award, Clock, HelpCircle, Loader2, XCircle, Edit, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import toast from 'react-hot-toast';
-import { getCSRFToken } from '@/lib/utils/csrf';
+import { secureFetch } from '@/lib/utils/csrf';
 import Image from 'next/image';
 
 interface Module {
@@ -61,6 +62,7 @@ export const PathDetailHub: React.FC<PathDetailHubProps> = ({
   const [scheduling, setScheduling] = useState(false);
   const [selectedDate, setSelectedDate] = useState("");
   const [selectedTime, setSelectedTime] = useState("10:00");
+  const [retryTestId, setRetryTestId] = useState<string | null>(null);
 
   const [showModuleModal, setShowModuleModal] = useState(false);
   const [editingModule, setEditingModule] = useState<Module | null>(null);
@@ -68,8 +70,7 @@ export const PathDetailHub: React.FC<PathDetailHubProps> = ({
 
   const isOwner = path.creatorId === currentUserId || isAdmin;
 
-  const handleSaveModule = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const { submit: handleSaveModule } = useFormSubmit(async (e: React.FormEvent<HTMLFormElement>) => {
     setSavingModule(true);
     const form = e.currentTarget;
     const formData = new FormData(form);
@@ -83,16 +84,14 @@ export const PathDetailHub: React.FC<PathDetailHubProps> = ({
         order: editingModule ? editingModule.order : path.modules.length + 1,
       };
 
-      const csrfToken = await getCSRFToken();
       const apiUrl = editingModule
         ? `/api/learning-paths/modules/${editingModule.id}`
         : `/api/learning-paths/${path.id}/modules`;
 
-      const response = await fetch(apiUrl, {
+      const response = await secureFetch(apiUrl, {
         method: editingModule ? "PATCH" : "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-csrf-token": csrfToken,
         },
         body: JSON.stringify(moduleData),
       });
@@ -111,7 +110,7 @@ export const PathDetailHub: React.FC<PathDetailHubProps> = ({
     } finally {
       setSavingModule(false);
     }
-  };
+  });
 
   const handleDeleteModule = async (modId: string, title: string) => {
     if (!confirm(`Are you sure you want to delete checkpoint "${title}"?`)) {
@@ -119,12 +118,8 @@ export const PathDetailHub: React.FC<PathDetailHubProps> = ({
     }
 
     try {
-      const csrfToken = await getCSRFToken();
-      const response = await fetch(`/api/learning-paths/modules/${modId}`, {
+      const response = await secureFetch(`/api/learning-paths/modules/${modId}`, {
         method: 'DELETE',
-        headers: {
-          'x-csrf-token': csrfToken,
-        },
       });
       const data = await response.json();
       if (data.success) {
@@ -147,12 +142,10 @@ export const PathDetailHub: React.FC<PathDetailHubProps> = ({
     // Automatically trigger module completion in the background
     setCompletingModuleId(mod.id);
     try {
-      const csrfToken = await getCSRFToken();
-      const response = await fetch(`/api/learning-paths/modules/${mod.id}/complete`, {
+      const response = await secureFetch(`/api/learning-paths/modules/${mod.id}/complete`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-csrf-token': csrfToken,
         },
         credentials: 'include',
       });
@@ -173,8 +166,7 @@ export const PathDetailHub: React.FC<PathDetailHubProps> = ({
     }
   };
 
-  const handleScheduleTest = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleScheduleTest } = useFormSubmit(async () => {
     if (!selectedDate) {
       toast.error("Please pick a test date");
       return;
@@ -182,21 +174,20 @@ export const PathDetailHub: React.FC<PathDetailHubProps> = ({
 
     setScheduling(true);
     try {
-      const csrfToken = await getCSRFToken();
       const testDate = new Date(`${selectedDate}T${selectedTime}:00`);
 
-      const response = await fetch(`/api/learning-paths/${path.id}/schedule-test`, {
+      const response = await secureFetch(`/api/learning-paths/${path.id}/schedule-test`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-csrf-token': csrfToken,
         },
         body: JSON.stringify({ testDate }),
       });
 
       const data = await response.json();
-      if (data.success) {
+      if (response.ok && data.success) {
         toast.success("Exam successfully scheduled! Prepare well! 📅");
+        setRetryTestId(null);
         onRefresh();
       } else {
         throw new Error(data.error?.message || "Failed to schedule test");
@@ -206,7 +197,7 @@ export const PathDetailHub: React.FC<PathDetailHubProps> = ({
     } finally {
       setScheduling(false);
     }
-  };
+  });
 
 
 
@@ -471,7 +462,7 @@ export const PathDetailHub: React.FC<PathDetailHubProps> = ({
                     </p>
                   </div>
                 </div>
-              ) : path.testStatus?.status === 'FAILED' ? (
+              ) : path.testStatus?.status === 'FAILED' && path.testStatus.id !== retryTestId ? (
                 // CASE 3.5: EXAM FAILED, CAN RESCHEDULE
                 <div className="bg-red-50 dark:bg-red-950/20 border border-red-200/50 rounded-2xl p-5 space-y-4 text-center">
                   <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-900/30 text-red-600 flex items-center justify-center mx-auto">
@@ -484,18 +475,7 @@ export const PathDetailHub: React.FC<PathDetailHubProps> = ({
                     </p>
                   </div>
                   <Button
-                    onClick={async () => {
-                      try {
-                        const csrfToken = await getCSRFToken();
-                        toast.success("Ready to reschedule!");
-                        if (path.testStatus) {
-                          path.testStatus.status = "";
-                        }
-                        onRefresh();
-                      } catch (err) {
-                        toast.error("Error preparing reschedule");
-                      }
-                    }}
+                    onClick={() => setRetryTestId(path.testStatus?.id ?? null)}
                     className="w-full h-11 bg-[#226CE0] hover:bg-[#334DAF] text-white font-bold rounded-xl text-xs cursor-pointer shadow-md"
                   >
                     Reschedule Test

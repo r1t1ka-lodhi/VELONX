@@ -1,5 +1,7 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -22,24 +24,20 @@ interface ReviewDialogProps {
 }
 
 export default function ReviewDialog({ open, onOpenChange, session, onSuccess }: ReviewDialogProps) {
-  const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [rating, setRating] = useState(0);
   const [hoveredRating, setHoveredRating] = useState(0);
   const [comment, setComment] = useState('');
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit, submitting: loading } = useFormSubmit(async () => {
 
     if (rating === 0) {
       toast.error('Please select a rating');
       return;
     }
 
-    setLoading(true);
-
     try {
-      const response = await fetch(`/api/mentor-sessions/${session.id}/review`, {
+      const response = await secureFetch(`/api/mentor-sessions/${session.id}/review`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -59,10 +57,8 @@ export default function ReviewDialog({ open, onOpenChange, session, onSuccess }:
     } catch (error) {
       console.error('Review error:', error);
       toast.error('Failed to submit review');
-    } finally {
-      setLoading(false);
     }
-  };
+  });
 
   const handleClose = () => {
     setRating(0);

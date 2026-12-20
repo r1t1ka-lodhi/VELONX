@@ -1,5 +1,7 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -16,7 +18,6 @@ import Image from "next/image";
 export default function ApplyMentorPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
-  const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [formData, setFormData] = useState({
@@ -53,14 +54,8 @@ export default function ApplyMentorPage() {
     uploadFormData.append('folder', 'velonx/mentors');
 
     try {
-      const { getCSRFToken } = await import('@/lib/utils/csrf');
-      const csrfToken = await getCSRFToken();
-
-      const response = await fetch('/api/upload', {
+      const response = await secureFetch('/api/upload', {
         method: 'POST',
-        headers: {
-          'x-csrf-token': csrfToken,
-        },
         credentials: 'include',
         body: uploadFormData,
       });
@@ -129,8 +124,8 @@ export default function ApplyMentorPage() {
     validateUrl(field, value);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit, submitting: loading } = useFormSubmit(async () => {
+    if (uploading) return;
 
     if (formData.expertise.length === 0) {
       toast.error('Please add at least one area of expertise');
@@ -146,17 +141,11 @@ export default function ApplyMentorPage() {
       return;
     }
 
-    setLoading(true);
-
     try {
-      const { getCSRFToken } = await import('@/lib/utils/csrf');
-      const csrfToken = await getCSRFToken();
-
-      const response = await fetch('/api/user-requests', {
+      const response = await secureFetch('/api/user-requests', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-csrf-token': csrfToken,
         },
         credentials: 'include',
         body: JSON.stringify({
@@ -186,10 +175,8 @@ export default function ApplyMentorPage() {
     } catch (error) {
       console.error('Application error:', error);
       toast.error('Failed to submit application');
-    } finally {
-      setLoading(false);
     }
-  };
+  });
 
   if (status === 'unauthenticated') {
     router.push('/auth/login');
@@ -547,7 +534,7 @@ export default function ApplyMentorPage() {
                 {/* Submit Button */}
                 <Button
                   type="submit"
-                  disabled={loading}
+                  disabled={loading || uploading}
                   className="w-full h-14 bg-primary hover:bg-primary/90 text-primary-foreground font-black rounded-xl text-lg"
                 >
                   {loading ? (

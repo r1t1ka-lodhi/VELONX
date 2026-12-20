@@ -284,6 +284,7 @@ export class EventService {
     date: string;
     endDate?: string;
     location?: string;
+    meetingLink?: string | null;
     imageUrl?: string;
     posterUrl?: string;
     maxSeats?: number | null;
@@ -302,6 +303,7 @@ export class EventService {
         date: new Date(data.date),
         endDate: data.endDate ? new Date(data.endDate) : null,
         location: data.location,
+        meetingLink: data.meetingLink,
         imageUrl: data.imageUrl,
         posterUrl: data.posterUrl,
         maxSeats: data.maxSeats as any,
@@ -350,6 +352,7 @@ export class EventService {
       date?: string;
       endDate?: string;
       location?: string;
+      meetingLink?: string | null;
       imageUrl?: string;
       posterUrl?: string;
       maxSeats?: number | null;
@@ -405,6 +408,7 @@ export class EventService {
     if (data.endDate !== undefined)
       updateData.endDate = data.endDate ? new Date(data.endDate) : null;
     if (data.location !== undefined) updateData.location = data.location;
+    if (data.meetingLink !== undefined) updateData.meetingLink = data.meetingLink;
     if (data.imageUrl !== undefined) updateData.imageUrl = data.imageUrl;
     if (data.posterUrl !== undefined) updateData.posterUrl = data.posterUrl;
     if (data.maxSeats !== undefined)

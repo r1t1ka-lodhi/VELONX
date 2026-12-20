@@ -1,5 +1,7 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -121,14 +123,8 @@ export default function MentorCRUD() {
     formData.append("folder", "velonx/mentors");
 
     try {
-      const { getCSRFToken } = await import("@/lib/utils/csrf");
-      const csrfToken = await getCSRFToken();
-
-      const response = await fetch("/api/upload", {
+      const response = await secureFetch("/api/upload", {
         method: "POST",
-        headers: {
-          "x-csrf-token": csrfToken,
-        },
         credentials: "include",
         body: formData,
       });
@@ -201,19 +197,15 @@ export default function MentorCRUD() {
     setShowDialog(true);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit, submitting: saving } = useFormSubmit(async () => {
+    if (uploading) return;
 
     if (formData.expertise.length === 0) {
       toast.error("Please add at least one area of expertise");
       return;
     }
 
-    setLoading(true);
     try {
-      const { getCSRFToken } = await import("@/lib/utils/csrf");
-      const csrfToken = await getCSRFToken();
-
       const url = editingMentor
         ? `/api/mentors/${editingMentor.id}`
         : "/api/mentors";
@@ -235,33 +227,16 @@ export default function MentorCRUD() {
         twitterUrl: formData.twitterUrl || null,
       };
 
-      console.log('Submitting mentor data:', submitData);
-
-      const response = await fetch(url, {
+      const response = await secureFetch(url, {
         method,
         headers: {
           "Content-Type": "application/json",
-          "x-csrf-token": csrfToken,
         },
         credentials: "include",
         body: JSON.stringify(submitData),
       });
 
-      console.log('Response status:', response.status);
-      console.log('Response ok:', response.ok);
-      
-      const responseText = await response.text();
-      console.log('Raw response:', responseText);
-      
-      let data;
-      try {
-        data = JSON.parse(responseText);
-        console.log('Parsed response:', data);
-      } catch (parseError) {
-        console.error('JSON parse error:', parseError);
-        toast.error('Invalid server response');
-        return;
-      }
+      const data = await response.json();
 
       if (response.ok && data.success) {
         toast.success(
@@ -272,8 +247,6 @@ export default function MentorCRUD() {
         setShowDialog(false);
         fetchMentors();
       } else {
-        console.error('Mentor save error:', data);
-        
         if (data.error?.details?.errors) {
           const errorMessages = data.error.details.errors
             .map((err: any) => `${err.field}: ${err.message}`)
@@ -285,24 +258,16 @@ export default function MentorCRUD() {
       }
     } catch (error) {
       toast.error("Failed to save mentor");
-    } finally {
-      setLoading(false);
     }
-  };
+  });
 
   const handleDelete = async (mentorId: string, mentorName: string) => {
     if (!confirm(`Are you sure you want to delete ${mentorName}?`)) return;
 
     setLoading(true);
     try {
-      const { getCSRFToken } = await import("@/lib/utils/csrf");
-      const csrfToken = await getCSRFToken();
-
-      const response = await fetch(`/api/mentors/${mentorId}`, {
+      const response = await secureFetch(`/api/mentors/${mentorId}`, {
         method: "DELETE",
-        headers: {
-          "x-csrf-token": csrfToken,
-        },
         credentials: "include",
       });
 
@@ -717,16 +682,17 @@ export default function MentorCRUD() {
                 type="button"
                 variant="outline"
                 onClick={() => setShowDialog(false)}
+                disabled={saving || uploading}
                 className="rounded-xl"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
-                disabled={loading}
+                disabled={saving || uploading}
                 className="bg-[#226CE0] hover:bg-[#334DAF] text-white rounded-xl"
               >
-                {loading ? (
+                {saving ? (
                   <>
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                     Saving...

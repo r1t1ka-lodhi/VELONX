@@ -50,7 +50,7 @@ function getErrorMessage(err: unknown): string {
       return 'Please log in to create posts';
     }
     if (err.statusCode === 403) {
-      return 'You do not have permission to perform this action';
+      return err.message || 'You do not have permission to perform this action';
     }
     if (err.statusCode === 404) {
       return 'Post or group not found';
@@ -122,6 +122,7 @@ export function useCommunityPosts(
   const [isDeleting, setIsDeleting] = useState(false);
 
   const isMountedRef = useRef(true);
+  const creatingRef = useRef(false);
   const cursorRef = useRef<string | null>(null);
   const didMountRef = useRef(false);
 
@@ -238,11 +239,13 @@ export function useCommunityPosts(
    * Create a new post with optimistic update
    */
   const createPost = useCallback(async (data: CreatePostData): Promise<CommunityPostData | null> => {
+    if (creatingRef.current) return null;
     if (!data.content.trim()) {
       toast.error('Post content cannot be empty');
       return null;
     }
 
+    creatingRef.current = true;
     setIsCreating(true);
 
     // Create optimistic post
@@ -284,16 +287,17 @@ export function useCommunityPosts(
         body: JSON.stringify(data),
       });
 
-      if (!response.ok) {
-        const errorData = await response.json();
+      const result = await response.json();
+      if (!response.ok || !result.success || !result.data) {
         throw new ApiClientError(
           response.status,
-          errorData.error?.code || 'CREATE_ERROR',
-          errorData.error?.message || 'Failed to create post'
+          result.error?.code || 'CREATE_ERROR',
+          result.error?.details?.errors?.[0]?.message ||
+            (typeof result.error === 'string' ? result.error : result.error?.message) ||
+            'Failed to create post'
         );
       }
 
-      const result = await response.json();
       const newPost = result.data;
 
       // Replace optimistic post with real post
@@ -322,6 +326,7 @@ export function useCommunityPosts(
       toast.error(getErrorMessage(err));
       return null;
     } finally {
+      creatingRef.current = false;
       setIsCreating(false);
     }
   }, []);

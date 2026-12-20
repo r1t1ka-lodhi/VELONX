@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState, useEffect, useCallback } from "react";
 import { Trophy, Star, Gift, Medal, Zap, Award, Plus, Trash2, Pencil, Save, X, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -60,7 +61,6 @@ const emptyForm = {
 export default function EventRewardManager({ eventId }: Props) {
   const [rewards, setRewards] = useState<EventReward[]>([]);
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
@@ -101,9 +101,7 @@ export default function EventRewardManager({ eventId }: Props) {
     setShowForm(true);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
+  const { submit: handleSubmit, submitting: saving } = useFormSubmit(async () => {
     try {
       const payload = {
         title: form.title,
@@ -136,10 +134,8 @@ export default function EventRewardManager({ eventId }: Props) {
       fetchRewards();
     } catch (err: any) {
       toast.error(err.message || "Failed to save reward");
-    } finally {
-      setSaving(false);
     }
-  };
+  });
 
   const handleDelete = async (rewardId: string) => {
     if (!confirm("Delete this reward?")) return;

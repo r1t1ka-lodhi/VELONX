@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Mail, AlertCircle } from "lucide-react";
@@ -7,15 +8,12 @@ import { authApi } from "@/lib/api/client";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
-  const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<"idle" | "success" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit, submitting: loading } = useFormSubmit(async () => {
     if (!email) return;
 
-    setLoading(true);
     setStatus("idle");
     setErrorMessage("");
 
@@ -25,10 +23,8 @@ export default function ForgotPasswordPage() {
     } catch (err: any) {
       setStatus("error");
       setErrorMessage(err.message || "An unexpected error occurred. Please try again later.");
-    } finally {
-      setLoading(false);
     }
-  };
+  });
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background px-4 font-outfit">

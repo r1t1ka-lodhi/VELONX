@@ -3,16 +3,19 @@
  * Provides helpers for fetching and including CSRF tokens in requests
  */
 
-let cachedToken: string | null = null
+const TOKEN_CACHE_MS = 23 * 60 * 60 * 1000
+let cachedToken: { value: string; expiresAt: number } | null = null
+let pendingToken: Promise<string> | null = null
 
 /**
  * Fetch CSRF token from the server
  */
-export async function fetchCSRFToken(): Promise<string> {
+async function requestCSRFToken(): Promise<string> {
   try {
     const response = await fetch('/api/csrf', {
       method: 'GET',
       credentials: 'include',
+      cache: 'no-store',
     })
     
     if (!response.ok) {
@@ -22,8 +25,9 @@ export async function fetchCSRFToken(): Promise<string> {
     const data = await response.json()
     
     if (data.success && data.data?.csrfToken) {
-      cachedToken = data.data.csrfToken
-      return cachedToken as string
+      const value: string = data.data.csrfToken
+      cachedToken = { value, expiresAt: Date.now() + TOKEN_CACHE_MS }
+      return value
     }
     
     throw new Error('Invalid CSRF token response')
@@ -33,12 +37,22 @@ export async function fetchCSRFToken(): Promise<string> {
   }
 }
 
+export function fetchCSRFToken(): Promise<string> {
+  pendingToken ??= requestCSRFToken().finally(() => {
+    pendingToken = null
+  })
+  return pendingToken
+}
+
 /**
  * Get CSRF token (from cache or fetch new one)
  */
 export async function getCSRFToken(): Promise<string> {
-  if (cachedToken) {
-    return cachedToken
+  if (pendingToken) {
+    return pendingToken
+  }
+  if (cachedToken && cachedToken.expiresAt > Date.now()) {
+    return cachedToken.value
   }
   
   return fetchCSRFToken()
@@ -71,30 +85,29 @@ export async function withCSRFToken(
 
 /**
  * Fetch wrapper that automatically includes CSRF token for state-changing requests
- * Handles 403 Forbidden by refreshing token and retrying once
+ * Refreshes the token only when the middleware rejected the request before it ran.
  */
 export async function secureFetch(
   url: string,
   options: RequestInit = {},
-  isRetry = false
 ): Promise<Response> {
   const method = options.method?.toUpperCase() || 'GET'
   const isStateChanging = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
-  
-  // Add CSRF token for state-changing requests
-  let fetchOptions = options
-  if (isStateChanging) {
-    fetchOptions = await withCSRFToken(options)
+
+  if (!isStateChanging) return fetch(url, options)
+
+  const requestOptions = await withCSRFToken(options)
+  const response = await fetch(url, requestOptions)
+  if (response.status !== 403) return response
+
+  const rejection = await response.clone().json().catch(() => null)
+  if (rejection?.code !== 'INVALID_CSRF_TOKEN' &&
+      rejection?.error !== 'Invalid or missing CSRF token. Please refresh the page and try again.') {
+    return response
   }
-  
-  const response = await fetch(url, fetchOptions)
-  
-  // If state-changing request fails with 403, retry once with a fresh token
-  if (response.status === 403 && isStateChanging && !isRetry) {
-    console.warn('[CSRF] 403 Forbidden detected in secureFetch. Retrying with fresh token...')
+
+  if (cachedToken?.value === new Headers(requestOptions.headers).get('x-csrf-token')) {
     clearCSRFToken()
-    return secureFetch(url, options, true)
   }
-  
-  return response
+  return fetch(url, await withCSRFToken(options))
 }

@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
+import { secureFetch } from "@/lib/utils/csrf";
 import { motion, AnimatePresence, type Variants } from "framer-motion";
 import { Mail, MapPin, Send, MessageSquare, CheckCircle2, AlertCircle, Loader2, ArrowRight } from 'lucide-react';
 import Link from "next/link";
@@ -62,7 +64,6 @@ export default function ContactPage() {
   const [email, setEmail] = useState("");
   const [subject, setSubject] = useState<Subject>("General Inquiry");
   const [message, setMessage] = useState("");
-  const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
 
@@ -71,44 +72,14 @@ export default function ContactPage() {
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
     message.trim().length >= 10;
 
-  // Fetch CSRF token on mount and keep it in a ref (no re-render needed)
-  const csrfTokenRef = useRef<string | null>(null);
-  useEffect(() => {
-    fetch("/api/csrf")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data?.data?.csrfToken) csrfTokenRef.current = data.data.csrfToken;
-      })
-      .catch(() => {
-        // Non-critical — submission will prompt a retry
-      });
-  }, []);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isValid || loading) return;
-
-    setLoading(true);
+  const { submit: handleSubmit, submitting: loading } = useFormSubmit(async () => {
+    if (!isValid) return;
     setError("");
 
     try {
-      // If we don't have a token yet, fetch one now (fallback)
-      if (!csrfTokenRef.current) {
-        try {
-          const tokenRes = await fetch("/api/csrf");
-          const tokenData = await tokenRes.json();
-          csrfTokenRef.current = tokenData?.data?.csrfToken ?? null;
-        } catch {
-          // proceed anyway — server will reject with a clear error
-        }
-      }
-
-      const res = await fetch("/api/contact", {
+      const res = await secureFetch("/api/contact", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(csrfTokenRef.current ? { "x-csrf-token": csrfTokenRef.current } : {}),
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, email, subject, message }),
       });
 
@@ -139,10 +110,8 @@ export default function ContactPage() {
           ? err.message
           : "Something went wrong. Please try again."
       );
-    } finally {
-      setLoading(false);
     }
-  };
+  });
 
   return (
     <div className="min-h-screen bg-background pt-20">

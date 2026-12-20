@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { signIn, useSession } from "next-auth/react";
@@ -47,6 +48,8 @@ export default function LoginPage() {
     }, [status, session, router, isRedirecting, callbackUrl]);
 
     const handleLogin = async (role: "student" | "admin") => {
+        if (loading) return;
+        setAuthError(null);
         setLoading(true);
         setIsRedirecting(true);
         try {
@@ -61,14 +64,21 @@ export default function LoginPage() {
                 const destination = role === "admin" ? "/dashboard/admin" : (callbackUrl ?? "/home");
                 router.push(destination);
             } else {
+                setAuthError("Sign-in failed. Check your email and password and try again.");
                 setIsRedirecting(false);
                 setLoading(false);
             }
         } catch {
+            setAuthError("Unable to sign in. Please try again.");
             setIsRedirecting(false);
             setLoading(false);
         }
     };
+
+    const { submit: submitLogin } = useFormSubmit(async event => {
+        const role = event.currentTarget.dataset.role === "admin" ? "admin" : "student";
+        await handleLogin(role);
+    });
 
     const handleGoogleLogin = async () => {
         setLoading(true);
@@ -144,7 +154,8 @@ export default function LoginPage() {
                             {["student", "admin"].map((role) => (
                                 <TabsContent key={role} value={role} className="mt-0">
                                     <form
-                                        onSubmit={(e) => { e.preventDefault(); handleLogin(role as "student" | "admin"); }}
+                                        data-role={role}
+                                        onSubmit={submitLogin}
                                         className="space-y-3"
                                     >
                                         {/* Email */}

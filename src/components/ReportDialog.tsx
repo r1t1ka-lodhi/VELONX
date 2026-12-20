@@ -1,5 +1,7 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -69,7 +71,6 @@ export function ReportDialog({ open, onOpenChange, onSuccess }: ReportDialogProp
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [mediaPreviews, setMediaPreviews] = useState<MediaPreview[]>([]);
-  const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [submitted, setSubmitted] = useState(false);
 
@@ -160,9 +161,6 @@ export function ReportDialog({ open, onOpenChange, onSuccess }: ReportDialogProp
     );
 
     try {
-      const { getCSRFToken } = await import("@/lib/utils/csrf");
-      const csrfToken = await getCSRFToken();
-
       const formData = new FormData();
       formData.append("file", preview.file);
       formData.append(
@@ -170,9 +168,8 @@ export function ReportDialog({ open, onOpenChange, onSuccess }: ReportDialogProp
         preview.type === "video" ? "velonx/reports/videos" : "velonx/reports/photos"
       );
 
-      const res = await fetch("/api/upload", {
+      const res = await secureFetch("/api/upload", {
         method: "POST",
-        headers: { "x-csrf-token": csrfToken },
         body: formData,
       });
 
@@ -198,45 +195,24 @@ export function ReportDialog({ open, onOpenChange, onSuccess }: ReportDialogProp
   };
 
   /* ── Submit ── */
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit, submitting } = useFormSubmit(async () => {
     setSubmitError("");
 
     if (!title.trim()) return setSubmitError("Please enter a title.");
     if (!description.trim()) return setSubmitError("Please enter a description.");
 
-    setSubmitting(true);
-
     try {
-      // Upload all unuploaded media first
-      const toUpload = mediaPreviews.filter((m) => !m.uploaded && !m.error);
-      for (const m of toUpload) {
-        await uploadMedia(m);
+      const photoUrls: string[] = [];
+      const videoUrls: string[] = [];
+      for (const preview of mediaPreviews) {
+        const url = preview.cloudUrl || await uploadMedia(preview);
+        (preview.type === "image" ? photoUrls : videoUrls).push(url);
       }
 
-      // Gather URLs from state snapshot
-      const latestPreviews = await new Promise<MediaPreview[]>((resolve) => {
-        setMediaPreviews((prev) => {
-          resolve(prev);
-          return prev;
-        });
-      });
-
-      const photoUrls = latestPreviews
-        .filter((m) => m.type === "image" && m.cloudUrl)
-        .map((m) => m.cloudUrl as string);
-      const videoUrls = latestPreviews
-        .filter((m) => m.type === "video" && m.cloudUrl)
-        .map((m) => m.cloudUrl as string);
-
-      const { getCSRFToken } = await import("@/lib/utils/csrf");
-      const csrfToken = await getCSRFToken();
-
-      const res = await fetch("/api/reports", {
+      const res = await secureFetch("/api/reports", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-csrf-token": csrfToken,
         },
         body: JSON.stringify({ category, title, description, photoUrls, videoUrls }),
       });
@@ -248,10 +224,8 @@ export function ReportDialog({ open, onOpenChange, onSuccess }: ReportDialogProp
       onSuccess?.();
     } catch (err: any) {
       setSubmitError(err.message || "Failed to submit report. Please try again.");
-    } finally {
-      setSubmitting(false);
     }
-  };
+  });
 
   /* ── Drag-and-drop ── */
   // Replaced by useDragAndDrop hook

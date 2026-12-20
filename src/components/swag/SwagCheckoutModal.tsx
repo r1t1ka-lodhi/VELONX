@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState } from "react";
 import { X, Zap, MapPin, Phone, User, FileText, Loader2, Package } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -47,8 +48,7 @@ export default function SwagCheckoutModal({ item, userXp, onClose, onSuccess }: 
     return Object.keys(e).length === 0;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit } = useFormSubmit(async () => {
     if (!validate()) return;
 
     setLoading(true);
@@ -69,7 +69,7 @@ export default function SwagCheckoutModal({ item, userXp, onClose, onSuccess }: 
     } finally {
       setLoading(false);
     }
-  };
+  });
 
   const xpAfter = userXp - item.xpCost;
 

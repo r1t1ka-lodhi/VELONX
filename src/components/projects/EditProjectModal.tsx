@@ -5,6 +5,7 @@
 
 'use client';
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import React, { useState, useEffect } from 'react';
 import {
     Dialog,
@@ -177,9 +178,8 @@ export function EditProjectModal({ project, isOpen, onClose, onSaved }: EditProj
         return true;
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!validate()) return;
+    const { submit: handleSubmit } = useFormSubmit(async () => {
+        if (uploadingLogo || !validate()) return;
 
         setSaving(true);
         try {
@@ -218,7 +218,7 @@ export function EditProjectModal({ project, isOpen, onClose, onSaved }: EditProj
         } finally {
             setSaving(false);
         }
-    };
+    });
 
     return (
         <Dialog open={isOpen} onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
@@ -489,7 +489,7 @@ export function EditProjectModal({ project, isOpen, onClose, onSaved }: EditProj
                         </Button>
                         <Button
                             type="submit"
-                            disabled={saving}
+                            disabled={saving || uploadingLogo}
                             className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-xl px-6"
                         >
                             {saving ? (

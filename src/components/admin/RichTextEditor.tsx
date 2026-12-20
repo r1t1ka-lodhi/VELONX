@@ -59,6 +59,7 @@ const FontSize = Extension.create({
 });
 
 interface RichTextEditorProps {
+  readOnly?: boolean;
   content: string;
   onChange: (content: string) => void;
   placeholder?: string;
@@ -206,8 +207,9 @@ const MenuBar = ({ editor }: { editor: any }) => {
   );
 };
 
-export default function RichTextEditor({ content, onChange, placeholder }: RichTextEditorProps) {
+export default function RichTextEditor({ content, onChange, placeholder, readOnly = false }: RichTextEditorProps) {
   const editor = useEditor({
+    editable: !readOnly,
     extensions: [
       StarterKit,
       TextStyle,
@@ -258,9 +260,13 @@ export default function RichTextEditor({ content, onChange, placeholder }: RichT
 
   useEffect(() => {
     if (editor && content !== editor.getHTML()) {
-      editor.commands.setContent(content);
+      editor.commands.setContent(content, { emitUpdate: false });
     }
   }, [content, editor]);
+
+  useEffect(() => {
+    editor?.setEditable(!readOnly, false);
+  }, [editor, readOnly]);
 
   return (
     <div className="w-full bg-white border border-gray-100 shadow-sm rounded-4xl p-6 focus-within:ring-2 focus-within:ring-[#226CE0] transition-all">

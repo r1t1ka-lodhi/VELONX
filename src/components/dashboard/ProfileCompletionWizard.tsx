@@ -1,5 +1,6 @@
 'use client';
 
+import { secureFetch } from "@/lib/utils/csrf";
 import React, { useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -155,19 +156,15 @@ export function ProfileCompletionWizard() {
     setSubmitting(true);
 
     try {
-      const { getCSRFToken } = await import('@/lib/utils/csrf');
-      const csrfToken = await getCSRFToken();
-
       const skillsArray = skills
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
 
-      const response = await fetch('/api/user/profile', {
+      const response = await secureFetch('/api/user/profile', {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          'x-csrf-token': csrfToken,
         },
         body: JSON.stringify({
           avatar,

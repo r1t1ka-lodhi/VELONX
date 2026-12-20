@@ -11,6 +11,7 @@ import { Layout, PenTool, Calendar, Eye, Settings, ShieldCheck, Users, Activity,
 import toast from "react-hot-toast";
 import { useUserRequests, usePlatformStats } from "@/lib/api/hooks";
 import { adminApi } from "@/lib/api/client";
+import { secureFetch } from "@/lib/utils/csrf";
 import Image from "next/image";
 
 // Dynamic imports for large components to enable code splitting
@@ -153,7 +154,7 @@ export default function AdminDashboard() {
     const handleResendVerification = async (email: string) => {
         setSendingEmails((prev) => ({ ...prev, [email]: true }));
         try {
-            const response = await fetch('/api/admin/verifications/resend', {
+            const response = await secureFetch('/api/admin/verifications/resend', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -164,7 +165,7 @@ export default function AdminDashboard() {
             if (data.success) {
                 toast.success(`Verification email sent to ${email}`);
             } else {
-                toast.error(data.error || "Failed to send email");
+                toast.error(data.error?.message || (typeof data.error === "string" ? data.error : "Failed to send email"));
             }
         } catch (error) {
             toast.error("An error occurred. Please try again.");

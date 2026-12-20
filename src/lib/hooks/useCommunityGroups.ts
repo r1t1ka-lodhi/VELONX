@@ -228,6 +228,9 @@ export function useCommunityGroups(initialGroups?: CommunityGroupData[]): UseCom
       }
 
       const result = await response.json();
+      if (!result.success || !result.data) {
+        throw new Error(result.error?.message || "Failed to create group");
+      }
       const newGroup = result.data;
 
       // Optimistically add to local state

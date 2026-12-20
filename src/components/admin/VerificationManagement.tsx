@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -101,8 +102,7 @@ export default function VerificationManagement() {
     return () => clearTimeout(timer);
   }, [userSearch]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit, submitting: saving } = useFormSubmit(async () => {
     if (!selectedUser) {
       toast.error("Please select a user first");
       return;
@@ -119,7 +119,7 @@ export default function VerificationManagement() {
       });
 
       const data = await response.json();
-      if (data.success) {
+      if (response.ok && data.success) {
         toast.success("Verification created successfully!");
         setShowForm(false);
         setSelectedUser(null);
@@ -131,12 +131,12 @@ export default function VerificationManagement() {
         });
         fetchVerifications();
       } else {
-        toast.error(data.error || "Failed to create verification");
+        toast.error(data.error?.message || (typeof data.error === "string" ? data.error : "Failed to create verification"));
       }
     } catch (error) {
       toast.error("An error occurred");
     }
-  };
+  });
 
   const getVerificationUrl = (token: string) => {
     if (typeof window !== "undefined") {
@@ -297,14 +297,15 @@ export default function VerificationManagement() {
               <div className="flex gap-4 pt-4">
                 <Button
                   type="submit"
-                  disabled={!selectedUser || !formData.title}
+                  disabled={saving || !selectedUser || !formData.title.trim()}
                   className="h-12 px-8 bg-[#226CE0] hover:bg-[#334DAF] text-white font-bold rounded-xl"
                 >
-                  Issue Verification
+                  {saving ? "Issuing…" : "Issue Verification"}
                 </Button>
                 <Button
                   type="button"
                   onClick={() => setShowForm(false)}
+                  disabled={saving}
                   variant="outline"
                   className="h-12 px-8 font-bold rounded-xl"
                 >

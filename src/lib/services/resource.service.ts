@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { NotFoundError } from "@/lib/utils/errors";
+import { NotFoundError, ValidationError } from "@/lib/utils/errors";
 import { extractIdFromSlug } from "@/lib/utils";
 import { cacheService, CacheKeys, CacheTTL } from "./cache.service";
 
@@ -165,10 +165,10 @@ export class ResourceService {
       description?: string;
       category?: string;
       type?: string;
-      url?: string;
-      imageUrl?: string;
+      url?: string | null;
+      imageUrl?: string | null;
       accessCount?: number;
-      pdfUrl?: string;
+      pdfUrl?: string | null;
       pdfPublicId?: string;
       pdfFileName?: string;
       pdfFileSize?: number;
@@ -181,6 +181,11 @@ export class ResourceService {
     
     if (!existingResource) {
       throw new NotFoundError("Resource");
+    }
+    const resultingUrl = data.url === undefined ? existingResource.url : data.url;
+    const resultingPdf = data.pdfUrl === undefined ? existingResource.pdfUrl : data.pdfUrl;
+    if ((data.url !== undefined || data.pdfUrl !== undefined) && !resultingUrl && !resultingPdf) {
+      throw new ValidationError("Provide a resource URL or upload a PDF");
     }
     
     // Build update data
@@ -201,7 +206,12 @@ export class ResourceService {
     if (data.pdfFileSize !== undefined) updateData.pdfFileSize = data.pdfFileSize;
     
     // Set pdfUploadedAt when new PDF is uploaded
-    if (data.pdfUrl && !existingResource.pdfUrl) {
+    if (data.pdfUrl === null) {
+      updateData.pdfPublicId = null;
+      updateData.pdfFileName = null;
+      updateData.pdfFileSize = null;
+      updateData.pdfUploadedAt = null;
+    } else if (data.pdfUrl && data.pdfUrl !== existingResource.pdfUrl) {
       updateData.pdfUploadedAt = new Date();
     }
     

@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Lightbulb, CheckCircle2, XCircle, Users, Code, Target } from "lucide-react";
 import toast from "react-hot-toast";
-import { getCSRFToken } from "@/lib/utils/csrf";
+import { secureFetch } from "@/lib/utils/csrf";
+import { z } from "zod";
 
 interface ProjectSubmission {
   id: string;
@@ -22,10 +23,27 @@ interface ProjectSubmission {
   };
 }
 
+const submissionDetails = z.object({
+  title: z.string().min(1),
+  description: z.string().min(1),
+  techStack: z.array(z.string()).optional(),
+  goals: z.string().optional(),
+  teamSize: z.union([z.string(), z.number()]).optional(),
+});
+
+function readSubmission(reason: string) {
+  try {
+    return submissionDetails.safeParse(JSON.parse(reason)).data;
+  } catch {
+    return undefined;
+  }
+}
+
 export default function ProjectSubmissions() {
   const [submissions, setSubmissions] = useState<ProjectSubmission[]>([]);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState<string | null>(null);
+  const processingRef = useRef(false);
 
   const fetchSubmissions = async () => {
     setLoading(true);
@@ -47,16 +65,14 @@ export default function ProjectSubmissions() {
   }, []);
 
   const handleApprove = async (requestId: string, projectTitle: string) => {
+    if (processingRef.current) return;
+    processingRef.current = true;
     setProcessing(requestId);
     try {
-      // Get CSRF token
-      const csrfToken = await getCSRFToken();
-
-      const response = await fetch('/api/admin/projects/approve', {
+      const response = await secureFetch('/api/admin/projects/approve', {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
-          'x-csrf-token': csrfToken,
         },
         credentials: 'include',
         body: JSON.stringify({ requestId }),
@@ -66,32 +82,30 @@ export default function ProjectSubmissions() {
 
       if (response.ok && data.success) {
         toast.success(`Project "${projectTitle}" approved and created!`);
-        fetchSubmissions();
+        await fetchSubmissions();
       } else {
         toast.error(data.error?.message || 'Failed to approve project');
       }
     } catch (error) {
       toast.error('Failed to approve project');
     } finally {
+      processingRef.current = false;
       setProcessing(null);
     }
   };
 
   const handleReject = async (requestId: string, projectTitle: string) => {
-    if (!confirm(`Are you sure you want to reject "${projectTitle}"?`)) {
+    if (processingRef.current || !confirm(`Are you sure you want to reject "${projectTitle}"?`)) {
       return;
     }
 
+    processingRef.current = true;
     setProcessing(requestId);
     try {
-      // Get CSRF token
-      const csrfToken = await getCSRFToken();
-
-      const response = await fetch(`/api/admin/requests/${requestId}`, {
+      const response = await secureFetch(`/api/admin/requests/${requestId}`, {
         method: 'PATCH',
         headers: { 
           'Content-Type': 'application/json',
-          'x-csrf-token': csrfToken,
         },
         credentials: 'include',
         body: JSON.stringify({ action: 'reject', reason: 'Project submission rejected by admin' }),
@@ -101,13 +115,14 @@ export default function ProjectSubmissions() {
 
       if (response.ok && data.success) {
         toast.success(`Project "${projectTitle}" rejected`);
-        fetchSubmissions();
+        await fetchSubmissions();
       } else {
         toast.error(data.error?.message || 'Failed to reject project');
       }
     } catch (error) {
       toast.error('Failed to reject project');
     } finally {
+      processingRef.current = false;
       setProcessing(null);
     }
   };
@@ -151,7 +166,11 @@ export default function ProjectSubmissions() {
         ) : (
           <div className="space-y-6">
             {submissions.map((submission) => {
-              const projectData = JSON.parse(submission.reason || '{}');
+              const details = readSubmission(submission.reason);
+              const projectData: z.infer<typeof submissionDetails> = details ?? {
+                title: "Unreadable submission",
+                description: "This request has invalid project details.",
+              };
               
               return (
                 <div 
@@ -233,15 +252,15 @@ export default function ProjectSubmissions() {
                       <div className="flex gap-3">
                         <Button
                           onClick={() => handleApprove(submission.id, projectData.title)}
-                          disabled={processing === submission.id}
+                          disabled={processing !== null || !details}
                           className="flex-1 h-12 rounded-xl bg-green-500 hover:bg-green-600 text-white flex items-center justify-center gap-2 transition-all font-bold shadow-lg shadow-green-500/30"
                         >
                           <CheckCircle2 className="w-5 h-5" />
-                          {processing === submission.id ? 'Approving...' : 'Approve Project'}
+                          {processing === submission.id ? 'Processing…' : 'Approve Project'}
                         </Button>
                         <Button
                           onClick={() => handleReject(submission.id, projectData.title)}
-                          disabled={processing === submission.id}
+                          disabled={processing !== null}
                           variant="outline"
                           className="flex-1 h-12 rounded-xl border-2 border-red-200 hover:bg-red-50 text-red-600 flex items-center justify-center gap-2 transition-all font-bold"
                         >

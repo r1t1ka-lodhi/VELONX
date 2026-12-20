@@ -1,6 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
+import { ApiClientError, eventsApi } from "@/lib/api/client";
+import toast from "react-hot-toast";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -33,7 +36,6 @@ export default function AddEventForm({
     onOpenChange,
     onEventAdded,
 }: AddEventFormProps) {
-    const [loading, setLoading] = useState(false);
     const [formData, setFormData] = useState({
         title: "",
         description: "",
@@ -46,26 +48,24 @@ export default function AddEventForm({
         maxAttendees: "",
     });
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setLoading(true);
-
-        // Simulate API call
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-
-        // In production, this would:
-        // 1. Validate form data
-        // 2. Send to API endpoint
-        // 3. Update database
-        // 4. Refresh meeting list
-
-        console.log("New Event Data:", {
-            ...formData,
-            maxAttendees: parseInt(formData.maxAttendees),
-            currentAttendees: 0,
-            status: "upcoming",
-            createdBy: "admin@velonx.in",
-        });
+    const { submit: handleSubmit, submitting: loading } = useFormSubmit(async () => {
+        try {
+            const event = await eventsApi.create({
+                title: formData.title.trim(),
+                description: formData.description.trim(),
+                type: formData.type.toUpperCase() as "WORKSHOP" | "HACKATHON" | "WEBINAR",
+                date: new Date(`${formData.date}T${formData.time}`).toISOString(),
+                meetingLink: formData.meetingLink.trim(),
+                maxSeats: formData.maxAttendees ? Number(formData.maxAttendees) : null,
+            });
+            if (!event.success) throw new Error("Failed to create event");
+        } catch (error) {
+            const validationMessage = error instanceof ApiClientError
+                ? error.details?.errors?.[0]?.message
+                : undefined;
+            toast.error(validationMessage || (error instanceof Error ? error.message : "Failed to create event"));
+            return;
+        }
 
         // Reset form
         setFormData({
@@ -80,13 +80,9 @@ export default function AddEventForm({
             maxAttendees: "",
         });
 
-        setLoading(false);
         onOpenChange(false);
         onEventAdded?.();
-
-        // Show success message
-        alert("Event created successfully! (This is a demo - would normally save to database)");
-    };
+    });
 
     const handleChange = (field: string, value: string) => {
         setFormData((prev) => ({ ...prev, [field]: value }));
@@ -101,7 +97,7 @@ export default function AddEventForm({
                         Schedule New Event
                     </DialogTitle>
                     <DialogDescription className="text-gray-400">
-                        Create a new event and generate a meeting link for attendees.
+                        Schedule a new event with a meeting link for attendees.
                     </DialogDescription>
                 </DialogHeader>
 
@@ -167,15 +163,15 @@ export default function AddEventForm({
                             </Label>
                             <Input
                                 id="time"
+                                type="time"
                                 value={formData.time}
                                 onChange={(e) => handleChange("time", e.target.value)}
-                                placeholder="e.g., 9:00 - 11:00 AM"
                                 className="bg-white/5 border-white/10 text-white"
                                 required
                                 aria-required="true"
                                 aria-describedby="time-hint"
                             />
-                            <p id="time-hint" className="sr-only">Enter the time range for the event, for example 9:00 - 11:00 AM</p>
+                            <p id="time-hint" className="sr-only">Choose the start time in your local time zone</p>
                         </div>
                     </div>
 
@@ -225,7 +221,6 @@ export default function AddEventForm({
                                 <SelectContent className="bg-[#0a0a0f] border-white/10">
                                     <SelectItem value="workshop">Workshop</SelectItem>
                                     <SelectItem value="hackathon">Hackathon</SelectItem>
-                                    <SelectItem value="networking">Networking</SelectItem>
                                     <SelectItem value="webinar">Webinar</SelectItem>
                                 </SelectContent>
                             </Select>

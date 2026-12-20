@@ -30,7 +30,7 @@ import JoinRequestList from "@/components/community/JoinRequestList";
 import { useCommunityGroups } from "@/lib/hooks/useCommunityGroups";
 import { useGroupMembers } from "@/lib/hooks/useGroupMembers";
 import { useCommunityPosts } from "@/lib/hooks/useCommunityPosts";
-import { secureFetch } from "@/lib/utils/csrf";
+import { MAX_POST_IMAGES as MAX_IMAGES, useCommunityPostImages } from "@/lib/hooks/useCommunityPostImages";
 import { cn } from "@/lib/utils";
 import toast from "react-hot-toast";
 import Image from "next/image";
@@ -63,11 +63,10 @@ export default function GroupDetailClient({
   const [linkUrls, setLinkUrls] = useState<string[]>([]);
   const [linkInput, setLinkInput] = useState("");
   const [showLinkInput, setShowLinkInput] = useState(false);
-  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const { uploadImages, isUploading: isUploadingImage } = useCommunityPostImages();
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const MAX_IMAGES = 5;
   const MAX_LINKS = 3;
 
   const { groups, isLoading, joinGroup, requestJoinGroup, leaveGroup, updateGroup, deleteGroup, refetch, memberGroupIds } = useCommunityGroups(
@@ -114,84 +113,49 @@ export default function GroupDetailClient({
   };
 
   const handleCreatePost = async () => {
-    if (!postContent.trim()) return;
-    try {
-      await createPost({
-        content: postContent.trim(),
-        groupId,
-        visibility: 'GROUP',
-        imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
-        linkUrls: linkUrls.length > 0 ? linkUrls : undefined,
-      });
+    if (!postContent.trim() || isUploadingImage) return;
+    const created = await createPost({
+      content: postContent.trim(),
+      groupId,
+      visibility: 'GROUP',
+      imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
+      linkUrls: linkUrls.length > 0 ? linkUrls : undefined,
+    });
+    if (created) {
       analytics.communityCreatePost(groupId);
-      setPostContent("");
-      setImageUrls([]);
-      setLinkUrls([]);
-      setLinkInput("");
-      setShowLinkInput(false);
-      setShowComposer(false);
-      refetchPosts();
-    } catch (error) {
-      // Error handled by hook
+      closeComposer();
+      void refetchPosts();
     }
   };
 
-  const handleImageUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    if (imageUrls.length + files.length > MAX_IMAGES) {
-      toast.error(`You can only upload up to ${MAX_IMAGES} images`);
-      return;
-    }
-    setIsUploadingImage(true);
-    try {
-      const uploadPromises = Array.from(files).map(async (file) => {
-        if (!file.type.startsWith('image/')) throw new Error(`${file.name} is not an image`);
-        if (file.size > 5 * 1024 * 1024) throw new Error(`${file.name} is too large (max 5MB)`);
-        return new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result as string);
-          reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
-          reader.readAsDataURL(file);
-        });
-      });
-      const base64Images = await Promise.all(uploadPromises);
-
-      const uploadRequests = base64Images.map(async (base64) => {
-        const response = await secureFetch('/api/user/profile/upload', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: base64, folder: 'community-posts' }),
-        });
-        if (!response.ok) throw new Error('Failed to upload image');
-        const data = await response.json();
-        return data.url;
-      });
-
-      const uploadedUrls = await Promise.all(uploadRequests);
-
+  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.currentTarget.files;
+    if (!files?.length || isCreating || isUploadingImage) return;
+    const pendingUpload = uploadImages(files, imageUrls.length);
+    event.currentTarget.value = "";
+    const uploadedUrls = await pendingUpload;
+    if (uploadedUrls.length) {
       setImageUrls(prev => [...prev, ...uploadedUrls]);
       toast.success(`${uploadedUrls.length} image(s) uploaded`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to upload images');
-    } finally {
-      setIsUploadingImage(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
-  }, [imageUrls.length]);
+  };
 
   const addLink = useCallback(() => {
     const trimmed = linkInput.trim();
-    if (!trimmed) return;
+    if (isCreating || !trimmed) return;
     if (linkUrls.length >= MAX_LINKS) { toast.error(`Max ${MAX_LINKS} links`); return; }
     try {
-      new URL(trimmed);
+      const { protocol } = new URL(trimmed);
+      if (protocol !== "https:" && protocol !== "http:") {
+        toast.error("Enter an HTTP or HTTPS link");
+        return;
+      }
       setLinkUrls(prev => [...prev, trimmed]);
       setLinkInput("");
     } catch {
       toast.error("Please enter a valid URL (e.g., https://example.com)");
     }
-  }, [linkInput, linkUrls.length]);
+  }, [isCreating, linkInput, linkUrls.length]);
 
   // Group action handlers
   const handleJoinGroup = async () => {
@@ -252,7 +216,7 @@ export default function GroupDetailClient({
         multiple
         onChange={handleImageUpload}
         className="hidden"
-        disabled={isCreating || imageUrls.length >= MAX_IMAGES}
+        disabled={isCreating || isUploadingImage || imageUrls.length >= MAX_IMAGES}
       />
 
       {/* Group Header */}
@@ -416,6 +380,8 @@ export default function GroupDetailClient({
                 <textarea
                   ref={composerRef}
                   value={postContent}
+                  aria-label="Post content"
+                  maxLength={5000}
                   onChange={(e) => setPostContent(e.target.value)}
                   placeholder={`Share something with ${group.name}...`}
                   rows={3}
@@ -431,6 +397,7 @@ export default function GroupDetailClient({
                         <Image src={url} alt={`Upload ${i + 1}`} className="w-full h-full object-cover" width={64} height={64} />
                         <button
                           type="button"
+                          disabled={isCreating}
                           onClick={() => setImageUrls(prev => prev.filter((_, idx) => idx !== i))}
                           className="absolute top-0.5 right-0.5 p-0.5 bg-destructive text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
                         >
@@ -448,7 +415,7 @@ export default function GroupDetailClient({
                       <div key={i} className="flex items-center gap-1.5 px-2.5 py-1 bg-muted/50 rounded-full text-xs border border-border/30">
                         <LinkIcon className="size-3 text-muted-foreground" />
                         <span className="truncate max-w-50 text-primary">{url}</span>
-                        <button onClick={() => setLinkUrls(prev => prev.filter((_, idx) => idx !== i))} className="hover:text-destructive">
+                        <button type="button" disabled={isCreating} onClick={() => setLinkUrls(prev => prev.filter((_, idx) => idx !== i))} className="hover:text-destructive">
                           <XIcon className="size-3" />
                         </button>
                       </div>
@@ -461,6 +428,7 @@ export default function GroupDetailClient({
                   <div className="flex gap-2">
                     <input
                       type="url"
+                      disabled={isCreating}
                       value={linkInput}
                       onChange={(e) => setLinkInput(e.target.value)}
                       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addLink(); } }}
@@ -468,7 +436,7 @@ export default function GroupDetailClient({
                       className="flex-1 px-3 py-1.5 text-sm border border-border/50 rounded-full bg-muted/20 focus:outline-none focus:ring-1 focus:ring-ring"
                       autoFocus
                     />
-                    <Button type="button" variant="outline" size="sm" className="rounded-full px-3 text-xs" onClick={addLink} disabled={!linkInput.trim()}>
+                    <Button type="button" variant="outline" size="sm" className="rounded-full px-3 text-xs" onClick={addLink} disabled={isCreating || !linkInput.trim()}>
                       Add
                     </Button>
                   </div>
@@ -495,14 +463,14 @@ export default function GroupDetailClient({
                       size="sm"
                       className="gap-1.5 text-muted-foreground hover:text-foreground h-8 px-2.5 rounded-full"
                       onClick={() => setShowLinkInput(!showLinkInput)}
-                      disabled={linkUrls.length >= MAX_LINKS}
+                      disabled={isCreating || linkUrls.length >= MAX_LINKS}
                     >
                       <LinkIcon className="size-4" />
                       <span className="text-xs hidden sm:inline">{linkUrls.length > 0 ? `${linkUrls.length}/${MAX_LINKS}` : "Link"}</span>
                     </Button>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Button variant="ghost" size="sm" className="text-muted-foreground rounded-full text-xs" onClick={closeComposer}>Cancel</Button>
+                    <Button variant="ghost" size="sm" className="text-muted-foreground rounded-full text-xs" onClick={closeComposer} disabled={isCreating || isUploadingImage}>Cancel</Button>
                     <Button
                       size="sm"
                       className="rounded-full px-5 font-semibold"

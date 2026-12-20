@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState, useEffect } from "react";
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from "@/components/ui/button";
@@ -11,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Video, Briefcase, GraduationCap, Plus, Edit, Trash2, CheckCircle, Calendar, Mail, Loader2, CalendarClock, AlertTriangle } from 'lucide-react';
 import toast from "react-hot-toast";
-import { getCSRFToken } from "@/lib/utils/csrf";
+import { getCSRFToken, secureFetch } from "@/lib/utils/csrf";
 
 export default function CareerManagement() {
     const [activeTab, setActiveTab] = useState("mock-interviews");
@@ -85,102 +86,42 @@ export default function CareerManagement() {
         }
     };
 
-    const handleCreateOpportunity = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setLoading(true);
+    const { submit: saveOpportunity, submitting: savingOpportunity } = useFormSubmit(async () => {
+        const url = editingOpportunity ? `/api/opportunities/${editingOpportunity.id}` : '/api/opportunities';
+        const requirements = opportunityForm.requirements.split('\n').filter(requirement => requirement.trim());
+        const action = editingOpportunity ? 'update' : 'create';
 
         try {
-            const requirements = opportunityForm.requirements.split('\n').filter(r => r.trim());
-            
-            // Get CSRF token
-            const csrfToken = await getCSRFToken();
-            
-            const response = await fetch('/api/opportunities', {
-                method: 'POST',
-                headers: { 
-                    'Content-Type': 'application/json',
-                    'x-csrf-token': csrfToken,
-                },
-                credentials: 'include',
+            const response = await secureFetch(url, {
+                method: editingOpportunity ? 'PATCH' : 'POST',
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     ...opportunityForm,
                     requirements,
                     deadline: opportunityForm.deadline || undefined,
                 }),
             });
-
             const data = await response.json();
-
-            if (response.ok && data.success) {
-                toast.success("Opportunity created successfully!");
-                setShowOpportunityDialog(false);
-                resetOpportunityForm();
-                fetchOpportunities(opportunityForm.type);
-            } else {
-                toast.error(data.error?.message || "Failed to create opportunity");
+            if (!response.ok || !data.success) {
+                toast.error(data.error?.details?.errors?.[0]?.message || data.error?.message || `Failed to ${action} opportunity`);
+                return;
             }
-        } catch (error) {
-            toast.error("Failed to create opportunity");
-        } finally {
-            setLoading(false);
+            toast.success(editingOpportunity ? "Opportunity updated successfully!" : "Opportunity created successfully!");
+            setShowOpportunityDialog(false);
+            setEditingOpportunity(null);
+            resetOpportunityForm();
+            void fetchOpportunities(opportunityForm.type);
+        } catch {
+            toast.error(`Failed to ${action} opportunity`);
         }
-    };
-
-    const handleUpdateOpportunity = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!editingOpportunity) return;
-
-        setLoading(true);
-        try {
-            const requirements = opportunityForm.requirements.split('\n').filter(r => r.trim());
-            
-            // Get CSRF token
-            const csrfToken = await getCSRFToken();
-            
-            const response = await fetch(`/api/opportunities/${editingOpportunity.id}`, {
-                method: 'PATCH',
-                headers: { 
-                    'Content-Type': 'application/json',
-                    'x-csrf-token': csrfToken,
-                },
-                credentials: 'include',
-                body: JSON.stringify({
-                    ...opportunityForm,
-                    requirements,
-                    deadline: opportunityForm.deadline || undefined,
-                }),
-            });
-
-            const data = await response.json();
-
-            if (response.ok && data.success) {
-                toast.success("Opportunity updated successfully!");
-                setShowOpportunityDialog(false);
-                setEditingOpportunity(null);
-                resetOpportunityForm();
-                fetchOpportunities(opportunityForm.type);
-            } else {
-                toast.error(data.error?.message || "Failed to update opportunity");
-            }
-        } catch (error) {
-            toast.error("Failed to update opportunity");
-        } finally {
-            setLoading(false);
-        }
-    };
+    });
 
     const handleDeleteOpportunity = async (id: string, type: string) => {
         if (!confirm("Are you sure you want to delete this opportunity?")) return;
 
         try {
-            // Get CSRF token
-            const csrfToken = await getCSRFToken();
-
-            const response = await fetch(`/api/opportunities/${id}`, {
+            const response = await secureFetch(`/api/opportunities/${id}`, {
                 method: 'DELETE',
-                headers: {
-                    'x-csrf-token': csrfToken,
-                },
                 credentials: 'include',
             });
 
@@ -540,7 +481,7 @@ export default function CareerManagement() {
                         </DialogTitle>
                         <DialogDescription className="sr-only">Opportunity details</DialogDescription>
                     </DialogHeader>
-                    <form onSubmit={editingOpportunity ? handleUpdateOpportunity : handleCreateOpportunity} className="space-y-4">
+                    <form onSubmit={saveOpportunity} className="space-y-4">
                         <div className="grid grid-cols-2 gap-4">
                             <div className="space-y-2">
                                 <Label>Title *</Label>
@@ -657,11 +598,11 @@ export default function CareerManagement() {
                         </div>
 
                         <div className="flex gap-2 justify-end">
-                            <Button type="button" variant="outline" onClick={() => setShowOpportunityDialog(false)}>
+                            <Button type="button" variant="outline" disabled={savingOpportunity} onClick={() => setShowOpportunityDialog(false)}>
                                 Cancel
                             </Button>
-                            <Button type="submit" disabled={loading} className="bg-[#226CE0] hover:bg-[#334DAF]">
-                                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : editingOpportunity ? "Update" : "Create"}
+                            <Button type="submit" disabled={savingOpportunity} className="bg-[#226CE0] hover:bg-[#334DAF]">
+                                {savingOpportunity ? <><Loader2 className="w-4 h-4 animate-spin" /> Saving…</> : editingOpportunity ? "Update" : "Create"}
                             </Button>
                         </div>
                     </form>

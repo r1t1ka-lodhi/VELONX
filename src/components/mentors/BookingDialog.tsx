@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Calendar, Clock, Loader2, CheckCircle2 } from "lucide-react";
 import toast from "react-hot-toast";
-import { getCSRFToken } from "@/lib/utils/csrf";
+import { secureFetch } from "@/lib/utils/csrf";
 
 interface BookingDialogProps {
   open: boolean;
@@ -23,7 +24,6 @@ interface BookingDialogProps {
 }
 
 export default function BookingDialog({ open, onOpenChange, mentor, onSuccess }: BookingDialogProps) {
-  const [loading, setLoading] = useState(false);
   const [step, setStep] = useState<'form' | 'success'>('form');
   const [formData, setFormData] = useState({
     title: '',
@@ -33,10 +33,7 @@ export default function BookingDialog({ open, onOpenChange, mentor, onSuccess }:
     duration: 60,
   });
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-
+  const { submit: handleSubmit, submitting: loading } = useFormSubmit(async () => {
     try {
       // Combine date and time
       const dateTime = new Date(`${formData.date}T${formData.time}`);
@@ -44,17 +41,13 @@ export default function BookingDialog({ open, onOpenChange, mentor, onSuccess }:
       // Validate date is in future
       if (dateTime <= new Date()) {
         toast.error("Please select a future date and time");
-        setLoading(false);
         return;
       }
 
-      const csrfToken = await getCSRFToken();
-
-      const response = await fetch('/api/mentor-sessions', {
+      const response = await secureFetch('/api/mentor-sessions', {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
-          'x-csrf-token': csrfToken,
         },
         credentials: 'include',
         body: JSON.stringify({
@@ -77,10 +70,8 @@ export default function BookingDialog({ open, onOpenChange, mentor, onSuccess }:
     } catch (error) {
       console.error('Booking error:', error);
       toast.error("Failed to book session");
-    } finally {
-      setLoading(false);
     }
-  };
+  });
 
   const handleClose = () => {
     setStep('form');

@@ -1,5 +1,6 @@
 'use client';
 
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState } from 'react';
 import Link from 'next/link';
 import { Card } from '@/components/ui/card';
@@ -77,12 +78,10 @@ export function PostCard({
     // Optimistic update
     setLocalScore(prev => action === 'upvote' ? prev + 1 : prev - 1);
     try {
-      const { getCSRFToken } = await import('@/lib/utils/csrf');
-      const csrfToken = await getCSRFToken();
-      const res = await fetch(`/api/community/posts/${post.id}/vote`, {
+      const res = await secureFetch(`/api/community/posts/${post.id}/vote`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action }),
       });
       const data = await res.json();

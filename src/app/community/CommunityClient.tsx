@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { secureFetch } from "@/lib/utils/csrf";
+import { useState, useRef } from "react";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { useCommunityGroups } from "@/lib/hooks/useCommunityGroups";
 import { useCommunityPosts } from "@/lib/hooks/useCommunityPosts";
+import { MAX_POST_IMAGES as MAX_IMAGES, useCommunityPostImages } from "@/lib/hooks/useCommunityPostImages";
 import { CommentSection } from "@/components/community/CommentSection";
 import { PostImageGallery } from "@/components/community/PostImageGallery";
 import { CommunityGroupItemSkeleton } from "@/components/boneyard";
@@ -75,12 +77,10 @@ function CommunityPostCard({
     setLocalScore(prev => isUpvoted ? prev - 1 : prev + 1);
 
     try {
-      const { getCSRFToken } = await import("@/lib/utils/csrf");
-      const csrfToken = await getCSRFToken();
-      const res = await fetch(`/api/community/posts/${post.id}/vote`, {
+      const res = await secureFetch(`/api/community/posts/${post.id}/vote`, {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json", "x-csrf-token": csrfToken },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
       });
       const data = await res.json();
@@ -222,77 +222,46 @@ export default function CommunityClient({ initialPosts, initialGroups, totalPost
   const [linkUrls, setLinkUrls] = useState<string[]>([]);
   const [linkInput, setLinkInput] = useState("");
   const [showLinkInput, setShowLinkInput] = useState(false);
-  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const { uploadImages, isUploading: isUploadingImage } = useCommunityPostImages();
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const MAX_IMAGES = 5;
   const MAX_LINKS = 3;
 
-  // Shared upload routine used by both the file picker and drag-and-drop.
-  const uploadImageFiles = useCallback(async (fileList: FileList | File[]) => {
-    const files = Array.from(fileList).filter(file => file.type.startsWith('image/'));
-    if (files.length === 0) {
-      toast.error('Please drop image files only');
-      return;
-    }
-    if (imageUrls.length + files.length > MAX_IMAGES) {
-      toast.error(`You can only upload up to ${MAX_IMAGES} images`);
-      return;
-    }
-    setIsUploadingImage(true);
-    try {
-      const uploadPromises = files.map(async (file) => {
-        if (file.size > 5 * 1024 * 1024) throw new Error(`${file.name} is too large (max 5MB)`);
-        return new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result as string);
-          reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
-          reader.readAsDataURL(file);
-        });
-      });
-      const base64Images = await Promise.all(uploadPromises);
+  // Database hooks initialized with pre-fetched SSR data
+  const { groups, isLoading: groupsLoading } = useCommunityGroups(initialGroups);
+  const {
+    posts,
+    isLoading: postsLoading,
+    createPost,
+    isCreating,
+    refetch
+  } = useCommunityPosts({
+    groupId: activeGroupId !== "all" ? activeGroupId : undefined,
+    limit: 30,
+    initialPosts: activeGroupId === "all" ? initialPosts : undefined
+  });
 
-      const { secureFetch } = await import("@/lib/utils/csrf");
-      const uploadRequests = base64Images.map(async (base64) => {
-        const response = await secureFetch('/api/user/profile/upload', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: base64, folder: 'community-posts' }),
-        });
-        if (!response.ok) throw new Error('Failed to upload image');
-        const data = await response.json();
-        // Upload endpoint returns { success, data: { url } } — read the nested url.
-        const url = data?.data?.url ?? data?.url;
-        if (typeof url !== 'string' || !url) throw new Error('Upload did not return an image URL');
-        return url;
-      });
-
-      const uploadedUrls = await Promise.all(uploadRequests);
-
+  const uploadImageFiles = useCallback(async (files: FileList) => {
+    if (isCreating || isUploadingImage) return;
+    const uploadedUrls = await uploadImages(files, imageUrls.length);
+    if (uploadedUrls.length) {
       setImageUrls(prev => [...prev, ...uploadedUrls]);
       toast.success(`${uploadedUrls.length} image(s) uploaded`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to upload images');
-    } finally {
-      setIsUploadingImage(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
-  }, [imageUrls.length]);
+  }, [imageUrls.length, isCreating, isUploadingImage, uploadImages]);
 
-  const handleImageUpload = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    void uploadImageFiles(files);
-  }, [uploadImageFiles]);
+  const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.currentTarget.files;
+    if (files?.length) void uploadImageFiles(files);
+    event.currentTarget.value = "";
+  };
 
-  const handleImageDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
+  const handleImageDrop = (event: React.DragEvent) => {
+    event.preventDefault();
     setIsDraggingImage(false);
-    if (isCreating || isUploadingImage || imageUrls.length >= MAX_IMAGES) return;
-    const files = e.dataTransfer?.files;
-    if (files && files.length > 0) void uploadImageFiles(files);
-  }, [uploadImageFiles, imageUrls.length]);
+    if (event.dataTransfer.files.length) void uploadImageFiles(event.dataTransfer.files);
+  };
 
   const handleImageDragOver = useCallback((e: React.DragEvent) => {
     // Only react to file drags so text/link drags aren't hijacked.
@@ -309,55 +278,40 @@ export default function CommunityClient({ initialPosts, initialGroups, totalPost
 
   const addLink = useCallback(() => {
     const trimmed = linkInput.trim();
-    if (!trimmed) return;
+    if (isCreating || !trimmed) return;
     if (linkUrls.length >= MAX_LINKS) { toast.error(`Max ${MAX_LINKS} links`); return; }
     try {
-      new URL(trimmed);
+      const { protocol } = new URL(trimmed);
+      if (protocol !== "https:" && protocol !== "http:") {
+        toast.error("Enter an HTTP or HTTPS link");
+        return;
+      }
       setLinkUrls(prev => [...prev, trimmed]);
       setLinkInput("");
     } catch {
       toast.error("Please enter a valid URL (e.g., https://example.com)");
     }
-  }, [linkInput, linkUrls.length]);
-
-  // Database hooks initialized with pre-fetched SSR data
-  const { groups, isLoading: groupsLoading } = useCommunityGroups(initialGroups);
-  const {
-    posts,
-    isLoading: postsLoading,
-    createPost,
-    isCreating,
-    refetch
-  } = useCommunityPosts({
-    groupId: activeGroupId !== "all" ? activeGroupId : undefined,
-    limit: 30,
-    initialPosts: activeGroupId === "all" ? initialPosts : undefined
-  });
+  }, [isCreating, linkInput, linkUrls.length]);
 
   const totalDiscussionsCount = totalPostsCount;
 
   const handleCreatePost = async () => {
-    if (!newPostContent.trim()) return;
+    if (!newPostContent.trim() || isUploadingImage) return;
 
-    try {
-      const created = await createPost({
-        content: newPostContent.trim(),
-        visibility: activeGroupId !== "all" ? "GROUP" : "PUBLIC",
-        groupId: activeGroupId !== "all" ? activeGroupId : undefined,
-        imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
-        linkUrls: linkUrls.length > 0 ? linkUrls : undefined
-      });
-
-      if (created) {
-        setNewPostContent("");
-        setImageUrls([]);
-        setLinkUrls([]);
-        setLinkInput("");
-        setShowLinkInput(false);
-        refetch();
-      }
-    } catch (e) {
-      // Error is handled in the hook
+    const created = await createPost({
+      content: newPostContent.trim(),
+      visibility: activeGroupId !== "all" ? "GROUP" : "PUBLIC",
+      groupId: activeGroupId !== "all" ? activeGroupId : undefined,
+      imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
+      linkUrls: linkUrls.length > 0 ? linkUrls : undefined
+    });
+    if (created) {
+      setNewPostContent("");
+      setImageUrls([]);
+      setLinkUrls([]);
+      setLinkInput("");
+      setShowLinkInput(false);
+      void refetch();
     }
   };
 
@@ -371,7 +325,7 @@ export default function CommunityClient({ initialPosts, initialGroups, totalPost
         multiple
         onChange={handleImageUpload}
         className="hidden"
-        disabled={isCreating || imageUrls.length >= MAX_IMAGES}
+        disabled={isCreating || isUploadingImage || imageUrls.length >= MAX_IMAGES}
       />
 
       {/* Page Hero */}
@@ -424,7 +378,7 @@ export default function CommunityClient({ initialPosts, initialGroups, totalPost
               
               <div 
                 className={`group-item ${activeGroupId === "all" ? "active" : ""}`}
-                onClick={() => setActiveGroupId("all")}
+                onClick={() => { if (!isCreating && !isUploadingImage) setActiveGroupId("all"); }}
               >
                 <span>🌐 All Discussions</span>
                 <span className="group-count">{groupsLoading ? "..." : totalDiscussionsCount}</span>
@@ -439,7 +393,7 @@ export default function CommunityClient({ initialPosts, initialGroups, totalPost
                   <div 
                     key={group.id}
                     className={`group-item ${activeGroupId === group.id ? "active" : ""}`}
-                    onClick={() => setActiveGroupId(group.id)}
+                    onClick={() => { if (!isCreating && !isUploadingImage) setActiveGroupId(group.id); }}
                   >
                     <span>💬 {group.name}</span>
                     <span className="group-count">{group.postCount || 0}</span>
@@ -485,6 +439,8 @@ export default function CommunityClient({ initialPosts, initialGroups, totalPost
                   </h2>
                   <textarea
                     value={newPostContent}
+                    aria-label="Post content"
+                    maxLength={5000}
                     onChange={(e) => setNewPostContent(e.target.value)}
                     className="create-post-textarea"
                     placeholder="Share a recent win, drop a project Github link, or ask a question... Use #hashtags to tag your post."
@@ -505,6 +461,7 @@ export default function CommunityClient({ initialPosts, initialGroups, totalPost
                           <Image src={url} alt={`Upload ${i + 1}`} className="w-full h-full object-cover" width={64} height={64} />
                           <button
                             type="button"
+                            disabled={isCreating}
                             onClick={() => setImageUrls(prev => prev.filter((_, idx) => idx !== i))}
                             className="absolute top-0.5 right-0.5 p-0.5 bg-destructive text-white rounded-full opacity-100 transition-opacity"
                           >
@@ -522,7 +479,7 @@ export default function CommunityClient({ initialPosts, initialGroups, totalPost
                         <div key={i} className="flex items-center gap-1.5 px-2.5 py-1 bg-muted/50 rounded-full text-xs border border-border/30">
                           <LinkIcon className="size-3 text-muted-foreground" />
                           <span className="truncate max-w-50 text-primary">{url}</span>
-                          <button onClick={() => setLinkUrls(prev => prev.filter((_, idx) => idx !== i))} className="hover:text-destructive">
+                          <button type="button" disabled={isCreating} onClick={() => setLinkUrls(prev => prev.filter((_, idx) => idx !== i))} className="hover:text-destructive">
                             <X className="size-3" />
                           </button>
                         </div>
@@ -535,6 +492,7 @@ export default function CommunityClient({ initialPosts, initialGroups, totalPost
                     <div className="flex gap-2 mb-3 mt-3">
                       <input
                         type="url"
+                        disabled={isCreating}
                         value={linkInput}
                         onChange={(e) => setLinkInput(e.target.value)}
                         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addLink(); } }}
@@ -542,7 +500,7 @@ export default function CommunityClient({ initialPosts, initialGroups, totalPost
                         className="flex-1 px-3 py-1.5 text-sm border border-border/50 rounded-full bg-muted/20 focus:outline-none focus:ring-1 focus:ring-ring"
                         autoFocus
                       />
-                      <button type="button" className="btn btn-outline btn-sm rounded-full px-3 text-xs" onClick={addLink} disabled={!linkInput.trim()}>
+                      <button type="button" className="btn btn-outline btn-sm rounded-full px-3 text-xs" onClick={addLink} disabled={isCreating || !linkInput.trim()}>
                         Add
                       </button>
                     </div>
@@ -565,7 +523,7 @@ export default function CommunityClient({ initialPosts, initialGroups, totalPost
                         type="button"
                         className="btn btn-ghost btn-sm gap-1.5 text-muted-foreground hover:text-foreground h-8 px-2.5 rounded-full"
                         onClick={() => setShowLinkInput(!showLinkInput)}
-                        disabled={linkUrls.length >= MAX_LINKS}
+                        disabled={isCreating || linkUrls.length >= MAX_LINKS}
                       >
                         <LinkIcon className="size-4" />
                         <span className="text-xs">{linkUrls.length > 0 ? `${linkUrls.length}/${MAX_LINKS}` : "Link"}</span>

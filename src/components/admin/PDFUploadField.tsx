@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { FileText, Upload, X, CheckCircle2, AlertCircle } from 'lucide-react';
-import { getCSRFToken } from "@/lib/utils/csrf";
+import { secureFetch } from "@/lib/utils/csrf";
 import { useDragAndDrop } from "@/lib/hooks/useDragAndDrop";
 /**
  * PDF Metadata Interface
@@ -19,6 +19,7 @@ export interface PDFMetadata {
  * PDFUploadField Component Props
  */
 interface PDFUploadFieldProps {
+  onUploadingChange?: (uploading: boolean) => void;
   onUploadComplete: (metadata: PDFMetadata | undefined) => void;
   onUploadError: (error: string) => void;
   existingPDF?: PDFMetadata;
@@ -39,6 +40,7 @@ interface PDFUploadFieldProps {
  * Validates Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 8.1, 8.2, 8.3, 8.4
  */
 export default function PDFUploadField({
+  onUploadingChange,
   onUploadComplete,
   onUploadError,
   existingPDF,
@@ -141,6 +143,7 @@ export default function PDFUploadField({
 
     // Start upload process
     setIsUploading(true);
+    onUploadingChange?.(true);
     setUploadProgress(0);
 
     try {
@@ -150,13 +153,10 @@ export default function PDFUploadField({
 
       // Upload to API
       setUploadProgress(40);
-      const csrfToken = await getCSRFToken();
-
-      const response = await fetch("/api/resources/upload-pdf", {
+      const response = await secureFetch("/api/resources/upload-pdf", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-csrf-token": csrfToken,
         },
         credentials: "include",
         body: JSON.stringify({
@@ -194,6 +194,7 @@ export default function PDFUploadField({
       onUploadError(errorMessage);
     } finally {
       setIsUploading(false);
+      onUploadingChange?.(false);
       setUploadProgress(0);
       // Reset file input
       if (fileInputRef.current) {

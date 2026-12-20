@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState, useEffect, useCallback } from "react";
 import { Plus, Trash2, Pencil, Save, X, Loader2, HelpCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -31,7 +32,6 @@ const emptyForm = {
 export default function EventFAQManager({ eventId }: Props) {
   const [faqs, setFaqs] = useState<EventFAQ[]>([]);
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
@@ -75,14 +75,12 @@ export default function EventFAQManager({ eventId }: Props) {
     setForm(emptyForm);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit, submitting: saving } = useFormSubmit(async () => {
     if (!form.question.trim() || !form.answer.trim()) {
       toast.error("Question and Answer are required");
       return;
     }
 
-    setSaving(true);
     try {
       const payload = {
         question: form.question,
@@ -115,10 +113,8 @@ export default function EventFAQManager({ eventId }: Props) {
       }
     } catch {
       toast.error("Network error saving FAQ");
-    } finally {
-      setSaving(false);
     }
-  };
+  });
 
   const handleDelete = async (faqId: string) => {
     if (!confirm("Are you sure you want to delete this FAQ?")) return;

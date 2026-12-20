@@ -1,5 +1,6 @@
 "use client";
 
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState, useEffect } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -93,13 +94,10 @@ export function ReportsAdmin() {
   ) => {
     setUpdating(id);
     try {
-      const { getCSRFToken } = await import("@/lib/utils/csrf");
-      const csrfToken = await getCSRFToken();
-      const res = await fetch(`/api/reports/${id}`, {
+      const res = await secureFetch(`/api/reports/${id}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          "x-csrf-token": csrfToken,
         },
         body: JSON.stringify({ status, adminNotes }),
       });

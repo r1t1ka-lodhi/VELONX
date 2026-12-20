@@ -8,7 +8,6 @@ import { NextRequest, NextResponse } from 'next/server'
 const CSRF_TOKEN_LENGTH = 32
 const CSRF_HEADER_NAME = 'x-csrf-token'
 const CSRF_COOKIE_NAME = 'csrf-token'
-const CSRF_TOKEN_EXPIRY = 24 * 60 * 60 * 1000 // 24 hours
 
 /**
  * Generate a random CSRF token
@@ -162,6 +161,7 @@ export async function csrfProtection(request: NextRequest): Promise<NextResponse
     return NextResponse.json(
       {
         success: false,
+        code: 'INVALID_CSRF_TOKEN',
         error: 'Invalid or missing CSRF token. Please refresh the page and try again.',
       },
       {
@@ -172,36 +172,6 @@ export async function csrfProtection(request: NextRequest): Promise<NextResponse
   }
   
   return null // CSRF validation passed
-}
-
-/**
- * Add CSRF token to response
- */
-export function addCSRFTokenToResponse(
-  response: NextResponse,
-  request: NextRequest
-): NextResponse {
-  // Check if token already exists in cookie
-  let token = getCSRFTokenFromCookie(request)
-  
-  // Generate new token if it doesn't exist
-  if (!token) {
-    token = generateCSRFToken()
-    
-    // Set cookie with token
-    response.cookies.set(CSRF_COOKIE_NAME, token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: CSRF_TOKEN_EXPIRY / 1000, // Convert to seconds
-      path: '/',
-    })
-  }
-  
-  // Add token to response header for client-side access
-  response.headers.set(CSRF_HEADER_NAME, token)
-  
-  return response
 }
 
 /**

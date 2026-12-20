@@ -1,5 +1,6 @@
 'use client';
 
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 
@@ -121,7 +122,7 @@ export function usePushNotifications(): UsePushNotificationsReturn {
       }
 
       // 5. Send subscription to server
-      const response = await fetch('/api/push/subscribe', {
+      const response = await secureFetch('/api/push/subscribe', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -166,7 +167,7 @@ export function usePushNotifications(): UsePushNotificationsReturn {
         await subscription.unsubscribe();
 
         // Unsubscribe on server
-        await fetch('/api/push/unsubscribe', {
+        await secureFetch('/api/push/unsubscribe', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -201,7 +202,7 @@ export function usePushNotifications(): UsePushNotificationsReturn {
 
     try {
       // 1. Try sending via backend Web Push
-      const res = await fetch('/api/push/test', {
+      const res = await secureFetch('/api/push/test', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

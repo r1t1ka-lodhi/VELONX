@@ -1,5 +1,6 @@
 'use client';
 
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState, useCallback } from 'react';
 import { ApiClientError } from '@/lib/api/client';
 import toast from 'react-hot-toast';
@@ -81,7 +82,7 @@ export function useFollow(): UseFollowReturn {
     setIsFollowing(true);
 
     try {
-      const response = await fetch('/api/community/follow', {
+      const response = await secureFetch('/api/community/follow', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -115,7 +116,7 @@ export function useFollow(): UseFollowReturn {
     setIsFollowing(true);
 
     try {
-      const response = await fetch(`/api/community/follow/${userId}`, {
+      const response = await secureFetch(`/api/community/follow/${userId}`, {
         method: 'DELETE',
       });
       

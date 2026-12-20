@@ -1,10 +1,9 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { secureFetch, fetchCSRFToken } from "@/lib/utils/csrf";
+import { useState, useRef, useEffect, type FormEvent } from "react";
+import { secureFetch } from "@/lib/utils/csrf";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { blogService } from '@/lib/services/blog.service';
 import { getSafeExcerpt } from '@/lib/utils/blog';
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -29,29 +28,26 @@ export default function BlogManagement() {
   const [blogs, setBlogs] = useState<Blog[]>([]);
   const [loadingBlogs, setLoadingBlogs] = useState(false);
   const [editingBlog, setEditingBlog] = useState<Blog | null>(null);
-  const [blogImagePreview, setBlogImagePreview] = useState<string | null>(null);
+  const [formVersion, setFormVersion] = useState(0);
+  const [status, setStatus] = useState<Blog["status"]>("PUBLISHED");
+  const [imageUrl, setImageUrl] = useState("");
+  const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [blogContent, setBlogContent] = useState("");
+  const submitInProgress = useRef(false);
+  const uploadInProgress = useRef(false);
   const formRef = useRef<HTMLDivElement>(null);
+  const busy = saving || uploadingImage;
+  const previewUrl = imageUrl.trim();
+  const showPreview = /^https?:\/\//i.test(previewUrl) && previewUrl !== failedPreviewUrl;
 
   const { isDragging, dragHandlers } = useDragAndDrop((files) => {
-    if (uploadingImage) return;
     const file = files[0];
-    if (file) {
-      // Simulate file input change event
-      const input = document.getElementById("blogImageUpload") as HTMLInputElement;
-      if (input) {
-        const dataTransfer = new DataTransfer();
-        dataTransfer.items.add(file);
-        input.files = dataTransfer.files;
-        input.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-    }
+    if (file) void uploadImage(file);
   });
 
   useEffect(() => {
-    // Pre-fetch CSRF token to ensure the csrf-token cookie is set before any form submission
-    fetchCSRFToken().catch(() => {});
     fetchBlogs();
   }, []);
 
@@ -63,7 +59,7 @@ export default function BlogManagement() {
       if (data.success) {
         setBlogs(data.data);
       }
-    } catch (error) {
+    } catch {
       toast.error("Failed to load blogs");
     } finally {
       setLoadingBlogs(false);
@@ -87,33 +83,96 @@ export default function BlogManagement() {
         const error = await response.json();
         toast.error(error.error?.message || "Failed to delete blog");
       }
-    } catch (error) {
+    } catch {
       toast.error("Failed to delete blog");
     }
   };
 
-  const handleEditBlog = (blog: Blog) => {
+  const loadForm = (blog: Blog | null) => {
     setEditingBlog(blog);
-    setBlogContent(blog.content);
-    setBlogImagePreview(blog.imageUrl || null);
-    setTimeout(() => {
-      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 100);
+    setBlogContent(blog?.content ?? "");
+    setImageUrl(blog?.imageUrl ?? "");
+    setFailedPreviewUrl(null);
+    setStatus(blog?.status ?? "PUBLISHED");
+    setFormVersion(version => version + 1);
   };
 
-  const handleCancelEdit = () => {
-    setEditingBlog(null);
-    setBlogContent("");
-    setBlogImagePreview(null);
+  const openForm = (blog: Blog | null) => {
+    loadForm(blog);
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const handleNewPost = () => {
-    setEditingBlog(null);
-    setBlogContent("");
-    setBlogImagePreview(null);
-    setTimeout(() => {
-      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 100);
+  const uploadImage = async (file: File) => {
+    if (uploadInProgress.current || submitInProgress.current) return;
+    uploadInProgress.current = true;
+    setUploadingImage(true);
+    try {
+      const image = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const response = await secureFetch("/api/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image, folder: "velonx/blog" }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        toast.error(data.error?.message || "Failed to upload image");
+        return;
+      }
+      setImageUrl(data.data?.url || data.url);
+      setFailedPreviewUrl(null);
+      toast.success("Image uploaded successfully!");
+    } catch {
+      toast.error("Failed to upload image");
+    } finally {
+      uploadInProgress.current = false;
+      setUploadingImage(false);
+    }
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submitInProgress.current || uploadInProgress.current) return;
+
+    const formData = new FormData(event.currentTarget);
+    const title = String(formData.get("title") ?? "").trim();
+    const excerpt = getSafeExcerpt({ content: blogContent }, 150);
+    if (blogContent.trim().length < 10) {
+      toast.error("Article content must be at least 10 characters");
+      return;
+    }
+
+    const tags = String(formData.get("tags") ?? "").split(",").map(tag => tag.trim()).filter(Boolean);
+    const fallback = editingBlog ? "Failed to update article" : status === "DRAFT" ? "Failed to save draft" : "Failed to publish article";
+    submitInProgress.current = true;
+    setSaving(true);
+    try {
+      const response = await secureFetch(editingBlog ? `/api/blog/${editingBlog.id}` : "/api/blog", {
+        method: editingBlog ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, content: blogContent, excerpt, imageUrl: imageUrl.trim() || null, tags, status }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        const message = typeof data.error === "string"
+          ? data.error
+          : data.error?.details?.errors?.[0]?.message || data.error?.message;
+        toast.error(message || fallback);
+        return;
+      }
+      toast.success(status === "DRAFT" ? "Draft saved" : editingBlog?.status === "PUBLISHED" ? "Article updated" : "Article published");
+      loadForm(null);
+      void fetchBlogs();
+    } catch {
+      toast.error(fallback);
+    } finally {
+      submitInProgress.current = false;
+      setSaving(false);
+    }
   };
 
   return (
@@ -127,7 +186,8 @@ export default function BlogManagement() {
               <p className="text-gray-400">View, edit, and delete existing blog posts</p>
             </div>
             <Button
-              onClick={handleNewPost}
+              onClick={() => openForm(null)}
+              disabled={busy}
               className="h-12 px-6 bg-[#226CE0] hover:bg-[#334DAF] text-white font-bold rounded-xl"
             >
               <PenTool className="w-4 h-4 mr-2" />
@@ -160,6 +220,7 @@ export default function BlogManagement() {
                         <Image
                           src={blog.imageUrl}
                           alt={blog.title}
+                          unoptimized={blog.imageUrl.startsWith("http:")}
                           className="w-24 h-24 rounded-xl object-cover"
                          width={500} height={500} />
                       </>
@@ -191,13 +252,19 @@ export default function BlogManagement() {
                         )}
                         <div className="ml-auto flex gap-2">
                           <button
-                            onClick={() => handleEditBlog(blog)}
+                            type="button"
+                            aria-label={`Edit ${blog.title}`}
+                            onClick={() => openForm(blog)}
+                            disabled={busy}
                             className="w-10 h-10 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-600 flex items-center justify-center transition-all"
                           >
                             <Edit className="w-4 h-4" />
                           </button>
                           <button
+                            type="button"
+                            aria-label={`Delete ${blog.title}`}
                             onClick={() => handleDeleteBlog(blog.id, blog.title)}
+                            disabled={busy}
                             className="w-10 h-10 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 flex items-center justify-center transition-all"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -225,241 +292,161 @@ export default function BlogManagement() {
             </p>
           </CardHeader>
           <CardContent className="p-12">
-            <form className="space-y-8" onSubmit={async (e) => {
-              e.preventDefault();
-              const form = e.currentTarget;
-              const formData = new FormData(form);
-
-              try {
-                const tags = (formData.get('tags') as string)
-                  .split(',')
-                  .map(tag => tag.trim())
-                  .filter(tag => tag.length > 0);
-
-                // Ensure clean excerpt generation
-                const excerpt = getSafeExcerpt({ content: blogContent }, 150);
-
-                const blogData = {
-                  title: formData.get('title') as string,
-                  content: blogContent,
-                  excerpt: excerpt,
-                  imageUrl: formData.get('imageUrl') as string || null,
-                  tags: tags,
-                  status: formData.get('status') as 'DRAFT' | 'PUBLISHED',
-                };
-
-                const url = editingBlog ? `/api/blog/${editingBlog.id}` : '/api/blog';
-                const method = editingBlog ? 'PATCH' : 'POST';
-
-                const response = await secureFetch(url, {
-                  method,
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(blogData),
-                });
-
-                const data = await response.json();
-
-                if (response.ok && data.success) {
-                  toast.success(editingBlog ? "Blog updated successfully! 🚀" : "Blog published successfully! 🚀");
-                  if (form && typeof form.reset === 'function') {
-                    form.reset();
-                  }
-                  setBlogImagePreview(null);
-                  setBlogContent("");
-                  setEditingBlog(null);
-                  fetchBlogs();
-                } else {
-                  toast.error(data.error?.message || `Failed to ${editingBlog ? 'update' : 'publish'} blog`);
-                }
-              } catch (error) {
-                console.error('Blog publish error:', error);
-                toast.error(`Failed to ${editingBlog ? 'update' : 'publish'} blog`);
-              }
-            }}>
-              {editingBlog && (
-                <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Edit className="w-5 h-5 text-blue-600" />
-                    <span className="text-blue-600 font-bold">Editing: {editingBlog.title}</span>
+            <form key={formVersion} onSubmit={handleSubmit} aria-busy={saving}>
+              <fieldset disabled={saving} className="space-y-8">
+                {editingBlog && (
+                  <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Edit className="w-5 h-5 text-blue-600" />
+                      <span className="text-blue-600 font-bold">Editing: {editingBlog.title}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={uploadingImage}
+                      onClick={() => loadForm(null)}
+                      className="text-blue-600 hover:text-blue-800 font-bold text-sm"
+                    >
+                      Cancel Edit
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleCancelEdit}
-                    className="text-blue-600 hover:text-blue-800 font-bold text-sm"
-                  >
-                    Cancel Edit
-                  </button>
-                </div>
-              )}
+                )}
 
-              <div className="grid grid-cols-2 gap-8">
+                <div className="grid grid-cols-2 gap-8">
+                  <div className="space-y-3">
+                    <label htmlFor="blogTitle" className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Title</label>
+                    <Input
+                      id="blogTitle"
+                      name="title"
+                      required
+                      minLength={3}
+                      maxLength={200}
+                      placeholder="Enter title..."
+                      className="h-14 bg-gray-50 border-0 rounded-2xl"
+                      defaultValue={editingBlog?.title || ''}
+                    />
+                  </div>
+                  <div className="space-y-3">
+                    <label htmlFor="blogTags" className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Tags</label>
+                    <Input
+                      id="blogTags"
+                      name="tags"
+                      placeholder="e.g., Technology, AI, Development"
+                      className="h-14 bg-gray-50 border-0 rounded-2xl"
+                      defaultValue={editingBlog?.tags?.join(', ') || ''}
+                    />
+                    <p className="text-xs text-gray-400 ml-1">Separate tags with commas</p>
+                  </div>
+                </div>
+
                 <div className="space-y-3">
-                  <label className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Title</label>
-                  <Input
-                    name="title"
+                  <label htmlFor="blogStatus" className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Status</label>
+                  <select
+                    id="blogStatus"
+                    name="status"
                     required
-                    placeholder="Enter title..."
-                    className="h-14 bg-gray-50 border-0 rounded-2xl"
-                    defaultValue={editingBlog?.title || ''}
-                  />
+                    className="flex h-14 w-full rounded-2xl border-0 bg-gray-50 px-6 py-2 text-sm focus:ring-2 focus:ring-[#226CE0] outline-none"
+                    value={status}
+                    onChange={event => setStatus(event.target.value as Blog["status"])}
+                  >
+                    <option value="DRAFT">Draft</option>
+                    <option value="PUBLISHED">Published</option>
+                  </select>
                 </div>
+
                 <div className="space-y-3">
-                  <label className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Tags</label>
-                  <Input
-                    name="tags"
-                    placeholder="e.g., Technology, AI, Development"
-                    className="h-14 bg-gray-50 border-0 rounded-2xl"
-                    defaultValue={editingBlog?.tags?.join(', ') || ''}
-                  />
-                  <p className="text-xs text-gray-400 ml-1">Separate tags with commas</p>
-                </div>
-              </div>
+                  <label htmlFor="blogCoverImage" className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Cover Image</label>
+                  <p className="text-[11px] text-gray-400 ml-1 -mt-1">Max size: 5MB. Recommended aspect ratio: 16:9</p>
+                  <div className="bg-gray-50 rounded-3xl p-6 space-y-4">
+                    {showPreview && (
+                      <div className="relative w-full h-48 rounded-2xl overflow-hidden bg-gray-200">
+                        <Image
+                          src={previewUrl}
+                          unoptimized
+                          alt="Blog cover preview"
+                          width={500}
+                          height={300}
+                          className="w-full h-full object-cover"
+                          onError={() => setFailedPreviewUrl(previewUrl)}
+                        />
+                        <button
+                          type="button"
+                          aria-label="Remove cover image"
+                          disabled={uploadingImage}
+                          onClick={() => setImageUrl("")}
+                          className="absolute top-2 right-2 w-8 h-8 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center justify-center transition-all"
+                        >
+                          <XCircle className="w-5 h-5" />
+                        </button>
+                      </div>
+                    )}
 
-              <div className="space-y-3">
-                <label className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Status</label>
-                <select
-                  name="status"
-                  required
-                  className="flex h-14 w-full rounded-2xl border-0 bg-gray-50 px-6 py-2 text-sm focus:ring-2 focus:ring-[#226CE0] outline-none"
-                  defaultValue={editingBlog?.status || 'PUBLISHED'}
-                >
-                  <option value="DRAFT">Draft</option>
-                  <option value="PUBLISHED">Published</option>
-                </select>
-              </div>
-
-              <div className="space-y-3">
-                <label className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Cover Image</label>
-                <p className="text-[11px] text-gray-400 ml-1 -mt-1">Max size: 5MB. Recommended aspect ratio: 16:9</p>
-                <div className="bg-gray-50 rounded-3xl p-6 space-y-4">
-                  {blogImagePreview && (
-                    <div className="relative w-full h-48 rounded-2xl overflow-hidden bg-gray-200">
-                      <Image
-                        src={blogImagePreview}
-                        alt="Blog cover preview"
-                        width={500}
-                        height={300}
-                        className="w-full h-full object-cover"
-                        onError={() => {
-                          setBlogImagePreview(null);
-                          toast.error("Invalid image URL");
+                    <div className="space-y-2">
+                      <Input
+                        id="blogCoverImage"
+                        disabled={uploadingImage}
+                        placeholder="Paste image URL here..."
+                        className="h-12 bg-white border border-gray-200 rounded-xl"
+                        value={imageUrl}
+                        onChange={event => {
+                          setImageUrl(event.target.value);
+                          setFailedPreviewUrl(null);
                         }}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setBlogImagePreview(null)}
-                        className="absolute top-2 right-2 w-8 h-8 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center justify-center transition-all"
-                      >
-                        <XCircle className="w-5 h-5" />
-                      </button>
+                      <p className="text-xs text-gray-400 ml-1">
+                        Get free images from:
+                        <a href="https://unsplash.com" target="_blank" rel="noopener noreferrer" className="text-[#226CE0] hover:underline ml-1">Unsplash</a>,
+                        <a href="https://pexels.com" target="_blank" rel="noopener noreferrer" className="text-[#226CE0] hover:underline ml-1">Pexels</a>, or
+                        <a href="https://pixabay.com" target="_blank" rel="noopener noreferrer" className="text-[#226CE0] hover:underline ml-1">Pixabay</a>
+                      </p>
                     </div>
-                  )}
 
-                  <div className="space-y-2">
-                    <Input
-                      name="imageUrl"
-                      placeholder="Paste image URL here..."
-                      className="h-12 bg-white border border-gray-200 rounded-xl"
-                      defaultValue={editingBlog?.imageUrl || ''}
-                      onChange={(e) => {
-                        const url = e.target.value;
-                        if (url && (url.startsWith('http://') || url.startsWith('https://'))) {
-                          setBlogImagePreview(url);
-                        }
-                      }}
-                    />
-                    <p className="text-xs text-gray-400 ml-1">
-                      Get free images from:
-                      <a href="https://unsplash.com" target="_blank" rel="noopener noreferrer" className="text-[#226CE0] hover:underline ml-1">Unsplash</a>,
-                      <a href="https://pexels.com" target="_blank" rel="noopener noreferrer" className="text-[#226CE0] hover:underline ml-1">Pexels</a>, or
-                      <a href="https://pixabay.com" target="_blank" rel="noopener noreferrer" className="text-[#226CE0] hover:underline ml-1">Pixabay</a>
-                    </p>
-                  </div>
-
-                  <div className="relative">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      id="blogImageUpload"
-                      disabled={uploadingImage}
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          setUploadingImage(true);
-                          try {
-                            const reader = new FileReader();
-                            reader.onloadend = async () => {
-                              try {
-                                const base64Image = reader.result as string;
-
-                                const response = await secureFetch('/api/upload', {
-                                  method: 'POST',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({
-                                    image: base64Image,
-                                    folder: 'velonx/blog'
-                                  }),
-                                });
-
-                                const data = await response.json();
-
-                                if (data.success) {
-                                  const uploadedUrl = data.data?.url || data.url;
-                                  setBlogImagePreview(uploadedUrl);
-                                  const imageUrlInput = document.querySelector('input[name="imageUrl"]') as HTMLInputElement;
-                                  if (imageUrlInput) {
-                                    imageUrlInput.value = uploadedUrl;
-                                  }
-                                  toast.success("Image uploaded successfully!");
-                                } else {
-                                  toast.error(data.error?.message || "Failed to upload image");
-                                }
-                              } catch (error) {
-                                toast.error("Failed to upload image");
-                              } finally {
-                                setUploadingImage(false);
-                              }
-                            };
-                            reader.readAsDataURL(file);
-                          } catch (error) {
-                            toast.error("Failed to process image");
-                            setUploadingImage(false);
-                          }
-                        }
-                      }}
-                    />
-                    <label
-                      htmlFor="blogImageUpload"
-                      {...dragHandlers}
-                      className={`flex items-center justify-center gap-2 h-12 bg-white border-2 border-dashed border-gray-300 hover:border-[#226CE0] rounded-xl cursor-pointer transition-all text-gray-600 hover:text-[#226CE0] font-medium ${uploadingImage ? 'opacity-50 cursor-not-allowed' : ''} ${isDragging ? 'border-[#226CE0] bg-[#226CE0]/10' : ''}`}
-                    >
-                      {uploadingImage ? (
-                        <>
-                          <div className="w-4 h-4 border-2 border-[#226CE0] border-t-transparent rounded-full animate-spin" />
-                          Uploading...
-                        </>
-                      ) : (
-                        <>
-                          <Download className="w-4 h-4" />
-                          {isDragging ? "Drop image here" : "Or click/drag to upload from computer"}
-                        </>
-                      )}
-                    </label>
+                    <div className="relative">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        id="blogImageUpload"
+                        disabled={uploadingImage}
+                        onChange={event => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          if (file) void uploadImage(file);
+                        }}
+                      />
+                      <label
+                        htmlFor="blogImageUpload"
+                        {...dragHandlers}
+                        className={`flex items-center justify-center gap-2 h-12 bg-white border-2 border-dashed border-gray-300 hover:border-[#226CE0] rounded-xl cursor-pointer transition-all text-gray-600 hover:text-[#226CE0] font-medium ${uploadingImage ? 'opacity-50 cursor-not-allowed' : ''} ${isDragging ? 'border-[#226CE0] bg-[#226CE0]/10' : ''}`}
+                      >
+                        {uploadingImage ? (
+                          <>
+                            <div className="w-4 h-4 border-2 border-[#226CE0] border-t-transparent rounded-full animate-spin" />
+                            Uploading...
+                          </>
+                        ) : (
+                          <>
+                            <Download className="w-4 h-4" />
+                            {isDragging ? "Drop image here" : "Or click/drag to upload from computer"}
+                          </>
+                        )}
+                      </label>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="space-y-3">
-                <label className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Article Content</label>
-                <RichTextEditor 
-                  content={blogContent}
-                  onChange={setBlogContent}
-                />
-              </div>
-              <Button type="submit" className="w-full h-16 bg-[#226CE0] hover:bg-[#334DAF] text-white font-black rounded-3xl text-lg shadow-xl shadow-[#226CE0]/20">
-                {editingBlog ? 'Update Article' : 'Publish Live'} <Send className="w-5 h-5 ml-2" />
-              </Button>
+                <div className="space-y-3">
+                  <label className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Article Content</label>
+                  <RichTextEditor
+                    content={blogContent}
+                    onChange={setBlogContent}
+                    readOnly={saving}
+                  />
+                </div>
+                <Button type="submit" disabled={busy} className="w-full h-16 bg-[#226CE0] hover:bg-[#334DAF] text-white font-black rounded-3xl text-lg shadow-xl shadow-[#226CE0]/20">
+                  {saving ? "Saving…" : status === "DRAFT" ? "Save Draft" : editingBlog?.status === "PUBLISHED" ? "Update Article" : "Publish Live"}
+                  <Send className="w-5 h-5 ml-2" />
+                </Button>
+              </fieldset>
             </form>
           </CardContent>
         </Card>

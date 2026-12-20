@@ -54,13 +54,6 @@ export default function GroupsClient({ initialGroups }: GroupsClientProps) {
     return matchesSearch && matchesPrivacy;
   }) || [];
 
-  const handleCreateGroup = async (data: any) => {
-    const newGroup = await createGroup(data);
-    if (newGroup) {
-      setShowCreateDialog(false);
-    }
-  };
-
   return (
     <div className="min-h-screen pt-24 bg-background">
 
@@ -185,7 +178,7 @@ export default function GroupsClient({ initialGroups }: GroupsClientProps) {
       <CreateGroupDialog
         open={showCreateDialog}
         onOpenChange={setShowCreateDialog}
-        onCreateGroup={handleCreateGroup}
+        onCreateGroup={async data => Boolean(await createGroup(data))}
       />
     </div>
   );

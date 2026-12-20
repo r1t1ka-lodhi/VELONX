@@ -1,5 +1,6 @@
 'use client';
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Loader2Icon, MessageCircleIcon, SendIcon, LockIcon } from 'lucide-react';
@@ -52,8 +53,7 @@ export function CommentSection({ postId, limit = 10 }: CommentSectionProps) {
     isCreating,
   } = usePostComments(postId, limit);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit } = useFormSubmit(async () => {
     const trimmedText = commentText.trim();
     if (!trimmedText) return;
     const success = await createComment(trimmedText);
@@ -61,7 +61,7 @@ export function CommentSection({ postId, limit = 10 }: CommentSectionProps) {
       setCommentText('');
       textareaRef.current?.focus();
     }
-  };
+  });
 
   return (
     <div className="flex flex-col pt-4">

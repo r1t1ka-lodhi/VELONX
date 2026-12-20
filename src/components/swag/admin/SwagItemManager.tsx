@@ -1,11 +1,12 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState, useEffect, useCallback } from "react";
 import { Plus, Edit2, Loader2, Package, Zap, Image as ImageIcon, ToggleLeft, ToggleRight, X, Check } from 'lucide-react';
 import { Button } from "@/components/ui/button";
 import Image from "next/image";
 import toast from "react-hot-toast";
-import { getCSRFToken } from "@/lib/utils/csrf";
+import { secureFetch } from "@/lib/utils/csrf";
 import { useDragAndDrop } from "@/lib/hooks/useDragAndDrop";
 const CATEGORIES = ["NOTEBOOK", "DIARY", "BOTTLE", "BAG", "PLANT", "LAMP", "STATIONERY", "APPAREL", "OTHER"];
 
@@ -29,7 +30,6 @@ export default function SwagItemManager() {
   const [showForm, setShowForm] = useState(false);
   const [editItem, setEditItem] = useState<SwagItem | null>(null);
   const [form, setForm] = useState(emptyForm);
-  const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
 
   const { isDragging, dragHandlers } = useDragAndDrop((files) => {
@@ -68,13 +68,9 @@ export default function SwagItemManager() {
       fd.append("file", file);
       fd.append("folder", "velonx/swag");
       
-      const csrfToken = await getCSRFToken();
-      const res = await fetch("/api/upload", { 
+      const res = await secureFetch("/api/upload", {
         method: "POST", 
         body: fd,
-        headers: {
-          "x-csrf-token": csrfToken
-        }
       });
       const json = await res.json();
       if (json.success) { setForm(f => ({ ...f, imageUrl: json.url })); toast.success("Image uploaded"); }
@@ -83,20 +79,17 @@ export default function SwagItemManager() {
     finally { setUploadingImage(false); }
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
+  const { submit: handleSave, submitting: saving } = useFormSubmit(async () => {
+    if (uploadingImage) return;
     try {
       const url = editItem ? `/api/admin/swag/items/${editItem.id}` : "/api/admin/swag/items";
       const method = editItem ? "PUT" : "POST";
       const body = { ...form, imageUrl: form.imageUrl || null, stock: Number(form.stock), xpCost: Number(form.xpCost) };
       
-      const csrfToken = await getCSRFToken();
-      const res = await fetch(url, { 
+      const res = await secureFetch(url, {
         method, 
         headers: { 
           "Content-Type": "application/json",
-          "x-csrf-token": csrfToken
         }, 
         body: JSON.stringify(body) 
       });
@@ -107,17 +100,14 @@ export default function SwagItemManager() {
         fetchItems();
       } else { toast.error(json.error?.message || "Save failed"); }
     } catch { toast.error("Save failed"); }
-    finally { setSaving(false); }
-  };
+  });
 
   const handleToggle = async (item: SwagItem) => {
     try {
-      const csrfToken = await getCSRFToken();
-      const res = await fetch(`/api/admin/swag/items/${item.id}`, {
+      const res = await secureFetch(`/api/admin/swag/items/${item.id}`, {
         method: "PUT",
         headers: { 
           "Content-Type": "application/json",
-          "x-csrf-token": csrfToken
         },
         body: JSON.stringify({ isActive: !item.isActive }),
       });
@@ -280,7 +270,7 @@ export default function SwagItemManager() {
                 </button>
               </div>
 
-              <Button type="submit" disabled={saving} className="w-full h-11 bg-linear-to-r from-[#226CE0] to-violet-600 text-white font-bold rounded-xl hover:opacity-90">
+              <Button type="submit" disabled={saving || uploadingImage} className="w-full h-11 bg-linear-to-r from-[#226CE0] to-violet-600 text-white font-bold rounded-xl hover:opacity-90">
                 {saving ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Saving...</> : <><Check className="w-4 h-4 mr-2" />{editItem ? "Update Item" : "Create Item"}</>}
               </Button>
             </form>

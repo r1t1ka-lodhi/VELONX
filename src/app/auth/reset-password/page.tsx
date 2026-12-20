@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState, Suspense } from "react";
 import { useSearchParams } from 'next/navigation';
 import Link from "next/link";
@@ -15,14 +16,12 @@ function ResetPasswordForm() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<"idle" | "success" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
 
   const isInvalidLink = !token || !email;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit, submitting: loading } = useFormSubmit(async () => {
     if (isInvalidLink) return;
 
     if (password.length < 6) {
@@ -37,7 +36,6 @@ function ResetPasswordForm() {
       return;
     }
 
-    setLoading(true);
     setStatus("idle");
     setErrorMessage("");
 
@@ -47,10 +45,8 @@ function ResetPasswordForm() {
     } catch (err: any) {
       setStatus("error");
       setErrorMessage(err.message || "An unexpected error occurred. Please try again later.");
-    } finally {
-      setLoading(false);
     }
-  };
+  });
 
   if (isInvalidLink) {
     return (

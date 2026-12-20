@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { getToken } from 'next-auth/jwt'
 import { Redis } from '@upstash/redis'
-import { csrfProtection, addCSRFTokenToResponse } from '@/lib/middleware/csrf.middleware'
+import { csrfProtection } from '@/lib/middleware/csrf.middleware'
 import { addSecurityHeaders } from '@/lib/middleware/security-headers.middleware'
 // Note: Audit logging is disabled in middleware due to Edge Runtime limitations
 // Audit logs should be created in API routes instead
@@ -221,8 +221,6 @@ export async function middleware(request: NextRequest) {
       // Add rate limit headers
       response = await addRateLimitHeaders(response, identifier, pathname, isAuthenticated)
       
-      // Add CSRF token to response (for GET requests)
-      response = addCSRFTokenToResponse(response, request)
     } else {
       // Non-API routes: send logged-in users straight to their dashboard home
       if (pathname === '/') {

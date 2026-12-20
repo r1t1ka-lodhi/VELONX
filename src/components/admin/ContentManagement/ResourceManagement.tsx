@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import React, { useState, useRef, useEffect } from "react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { BookOpen, Edit, Trash2, XCircle, Download, Eye, Plus, FileText, ArrowLeft, Link as LinkIcon, Compass, Award, Upload, X } from "lucide-react";
 import toast from "react-hot-toast";
-import { getCSRFToken, secureFetch } from "@/lib/utils/csrf";
+import { secureFetch } from "@/lib/utils/csrf";
 import PDFUploadField, { PDFMetadata } from "@/components/admin/PDFUploadField";
 import { useDragAndDrop } from "@/lib/hooks/useDragAndDrop";
 import Image from "next/image";
@@ -86,12 +87,13 @@ export default function ResourceManagement() {
   const [resourceImagePreview, setResourceImagePreview] = useState<string | null>(null);
   const [uploadingResourceImage, setUploadingResourceImage] = useState(false);
   const [deletingResourceId, setDeletingResourceId] = useState<string | null>(null);
+  const [uploadingPDF, setUploadingPDF] = useState(false);
+  const [pdfRemoved, setPdfRemoved] = useState(false);
   const [pdfMetadata, setPdfMetadata] = useState<PDFMetadata | undefined>(undefined);
   const [formKey, setFormKey] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterPDF, setFilterPDF] = useState<"all" | "with-pdf" | "without-pdf">("all");
   const resourceFormRef = useRef<HTMLDivElement>(null);
-  const resourceFormElementRef = useRef<HTMLFormElement>(null);
 
   const { isDragging, dragHandlers } = useDragAndDrop((files) => {
     if (uploadingResourceImage) return;
@@ -141,12 +143,8 @@ export default function ResourceManagement() {
     }
     setDeletingResourceId(id);
     try {
-      const csrfToken = await getCSRFToken();
-      const response = await fetch(`/api/resources/${id}`, {
+      const response = await secureFetch(`/api/resources/${id}`, {
         method: 'DELETE',
-        headers: {
-          'x-csrf-token': csrfToken,
-        },
         credentials: 'include',
       });
       if (!response.ok) {
@@ -170,6 +168,7 @@ export default function ResourceManagement() {
 
   const handleEditResource = (resource: Resource) => {
     setEditingResource(resource);
+    setPdfRemoved(false);
     setResourceImagePreview(resource.imageUrl || null);
     if (resource.pdfUrl && resource.pdfPublicId && resource.pdfFileName && resource.pdfFileSize) {
       setPdfMetadata({
@@ -189,21 +188,18 @@ export default function ResourceManagement() {
 
   const handleCancelResourceEdit = () => {
     setEditingResource(null);
+    setPdfRemoved(false);
     setResourceImagePreview(null);
     setPdfMetadata(undefined);
     setFormKey(prev => prev + 1);
-    if (resourceFormElementRef.current) {
-      resourceFormElementRef.current.reset();
-    }
   };
 
   const handleNewResource = () => {
+    setFormKey(prev => prev + 1);
     setEditingResource(null);
+    setPdfRemoved(false);
     setResourceImagePreview(null);
     setPdfMetadata(undefined);
-    if (resourceFormElementRef.current) {
-      resourceFormElementRef.current.reset();
-    }
     setTimeout(() => {
       resourceFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 100);
@@ -258,12 +254,10 @@ export default function ResourceManagement() {
 
   const handleUpdateScheduleStatus = async (scheduleId: string, status: "PASSED" | "FAILED", score?: number) => {
     try {
-      const csrfToken = await getCSRFToken();
-      const response = await fetch(`/api/learning-paths/test-schedules/${scheduleId}`, {
+      const response = await secureFetch(`/api/learning-paths/test-schedules/${scheduleId}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          "x-csrf-token": csrfToken,
         },
         body: JSON.stringify({ status, score }),
       });
@@ -286,7 +280,6 @@ export default function ResourceManagement() {
   const [modules, setModules] = useState<Module[]>([]);
   const [loadingModules, setLoadingModules] = useState(false);
   const [editingModule, setEditingModule] = useState<Module | null>(null);
-  const [savingModule, setSavingModule] = useState(false);
   const [deletingModuleId, setDeletingModuleId] = useState<string | null>(null);
 
   const pathFormRef = useRef<HTMLDivElement>(null);
@@ -330,12 +323,8 @@ export default function ResourceManagement() {
     }
     setDeletingPathId(id);
     try {
-      const csrfToken = await getCSRFToken();
-      const response = await fetch(`/api/learning-paths/${id}`, {
+      const response = await secureFetch(`/api/learning-paths/${id}`, {
         method: 'DELETE',
-        headers: {
-          'x-csrf-token': csrfToken,
-        },
         credentials: 'include',
       });
       const data = await response.json();
@@ -390,12 +379,8 @@ export default function ResourceManagement() {
     }
     setDeletingModuleId(moduleId);
     try {
-      const csrfToken = await getCSRFToken();
-      const response = await fetch(`/api/learning-paths/modules/${moduleId}`, {
+      const response = await secureFetch(`/api/learning-paths/modules/${moduleId}`, {
         method: 'DELETE',
-        headers: {
-          'x-csrf-token': csrfToken,
-        },
         credentials: 'include',
       });
       const data = await response.json();
@@ -427,6 +412,143 @@ export default function ResourceManagement() {
     }
     return true;
   });
+
+  const { submit: saveResource, submitting: savingResource } = useFormSubmit(async (e) => {
+    if (uploadingResourceImage || uploadingPDF) return;
+    const form = e.currentTarget;
+    const formData = new FormData(form);
+    const url = String(formData.get('url') ?? '').trim();
+    const retainedPDF = !pdfRemoved && editingResource?.pdfUrl;
+
+    if (!url && !pdfMetadata && !retainedPDF) {
+      toast.error("Please provide either a URL or upload a PDF file");
+      return;
+    }
+
+    try {
+      const resourceData = {
+        title: formData.get('title') as string,
+        description: formData.get('description') as string,
+        category: formData.get('category') as string,
+        type: formData.get('type') as string,
+        url: url || (editingResource ? null : undefined),
+        imageUrl: resourceImagePreview?.trim() || (editingResource ? null : undefined),
+        pdfUrl: pdfRemoved ? null : pdfMetadata?.url,
+        pdfPublicId: pdfMetadata?.publicId,
+        pdfFileName: pdfMetadata?.fileName,
+        pdfFileSize: pdfMetadata?.fileSize,
+      };
+
+      const apiUrl = editingResource ? `/api/resources/${editingResource.id}` : '/api/resources';
+      const method = editingResource ? 'PATCH' : 'POST';
+
+      const response = await secureFetch(apiUrl, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        credentials: 'include',
+        body: JSON.stringify(resourceData),
+      });
+
+      const data = await response.json();
+      if (response.ok && data.success) {
+        toast.success(editingResource ? "Reference updated! 🎉" : "Reference created! 🎉");
+        form.reset();
+        setResourceImagePreview(null);
+        setPdfMetadata(undefined);
+        setEditingResource(null);
+        setPdfRemoved(false);
+        setFormKey(prev => prev + 1);
+        fetchResources();
+      } else {
+        throw new Error(data.error?.message || 'Failed to save resource');
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to save resource');
+    }
+  });
+
+  const { submit: saveModule, submitting: savingModule } = useFormSubmit(async (e) => {
+    if (!activePathForModules) return;
+    const form = e.currentTarget;
+    const formData = new FormData(form);
+
+    try {
+      const moduleData = {
+        title: formData.get("modTitle") as string,
+        description: formData.get("modDesc") as string,
+        link: formData.get("modLink") as string,
+        duration: formData.get("modDuration") as string,
+        order: editingModule ? editingModule.order : modules.length + 1,
+      };
+
+      const apiUrl = editingModule
+        ? `/api/learning-paths/modules/${editingModule.id}`
+        : `/api/learning-paths/${activePathForModules.id}/modules`;
+
+      const response = await secureFetch(apiUrl, {
+        method: editingModule ? "PATCH" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(moduleData),
+      });
+
+      const data = await response.json();
+      if (response.ok && data.success) {
+        toast.success(editingModule ? "Module updated!" : "Module added!");
+        form.reset();
+        setEditingModule(null);
+        fetchPathModules(activePathForModules.id);
+      } else {
+        throw new Error(data.error?.message || "Failed to save module");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Error saving module");
+    }
+  });
+
+  const { submit: savePath, submitting: savingPath } = useFormSubmit(async (e) => {
+    const form = e.currentTarget;
+    const formData = new FormData(form);
+
+    try {
+      const pathData = {
+        title: formData.get("pathTitle") as string,
+        description: formData.get("pathDesc") as string,
+        level: formData.get("pathLevel") as string,
+        duration: formData.get("pathDuration") as string,
+        badgeName: (formData.get("pathBadgeName") as string) || undefined,
+        badgeImageUrl: (formData.get("pathBadgeUrl") as string) || undefined,
+        hasCertificate: formData.get("hasCertificate") === "on",
+      };
+
+      const apiUrl = editingPath ? `/api/learning-paths/${editingPath.id}` : "/api/learning-paths";
+      const method = editingPath ? "PATCH" : "POST";
+
+      const response = await secureFetch(apiUrl, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(pathData),
+      });
+
+      const data = await response.json();
+      if (response.ok && data.success) {
+        toast.success(editingPath ? "Learning path updated!" : "Learning path created!");
+        form.reset();
+        setEditingPath(null);
+        fetchLearningPaths();
+      } else {
+        throw new Error(data.error?.message || "Failed to save learning path");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Error saving path");
+    }
+  });
+
 
   return (
     <div className="space-y-12">
@@ -471,6 +593,7 @@ export default function ResourceManagement() {
                 </div>
                 <Button
                   onClick={handleNewResource}
+                  disabled={savingResource || uploadingResourceImage || uploadingPDF}
                   className="h-12 px-6 bg-[#226CE0] hover:bg-[#334DAF] text-white font-bold rounded-xl transition-all hover:shadow-lg hover:shadow-[#226CE0]/20 hover:scale-105 cursor-pointer"
                 >
                   <Plus className="w-4 h-4 mr-2" />
@@ -572,6 +695,7 @@ export default function ResourceManagement() {
                         <div className="flex gap-2">
                           <button
                             onClick={() => handleEditResource(resource)}
+                            disabled={savingResource || uploadingResourceImage || uploadingPDF}
                             className="flex-1 h-9 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-600 flex items-center justify-center gap-2 transition-all duration-200 font-bold text-sm hover:shadow-md hover:scale-105 cursor-pointer"
                           >
                             <Edit className="w-4 h-4" />
@@ -614,64 +738,7 @@ export default function ResourceManagement() {
                 </p>
               </CardHeader>
               <CardContent className="p-12">
-                <form ref={resourceFormElementRef} className="space-y-8" onSubmit={async (e) => {
-                  e.preventDefault();
-                  const form = e.currentTarget;
-                  const formData = new FormData(form);
-                  const url = formData.get('url') as string;
-                  
-                  if (!url && !pdfMetadata) {
-                    toast.error("Please provide either a URL or upload a PDF file");
-                    return;
-                  }
-
-                  setLoadingResources(true);
-                  try {
-                    const resourceData = {
-                      title: formData.get('title') as string,
-                      description: formData.get('description') as string,
-                      category: formData.get('category') as string,
-                      type: formData.get('type') as string,
-                      url: url || undefined,
-                      imageUrl: (formData.get('imageUrl') as string) || undefined,
-                      pdfUrl: pdfMetadata?.url,
-                      pdfPublicId: pdfMetadata?.publicId,
-                      pdfFileName: pdfMetadata?.fileName,
-                      pdfFileSize: pdfMetadata?.fileSize,
-                    };
-
-                    const csrfToken = await getCSRFToken();
-                    const apiUrl = editingResource ? `/api/resources/${editingResource.id}` : '/api/resources';
-                    const method = editingResource ? 'PATCH' : 'POST';
-
-                    const response = await fetch(apiUrl, {
-                      method,
-                      headers: {
-                        'Content-Type': 'application/json',
-                        'x-csrf-token': csrfToken,
-                      },
-                      credentials: 'include',
-                      body: JSON.stringify(resourceData),
-                    });
-
-                    const data = await response.json();
-                    if (data.success) {
-                      toast.success(editingResource ? "Reference updated! 🎉" : "Reference created! 🎉");
-                      form.reset();
-                      setResourceImagePreview(null);
-                      setPdfMetadata(undefined);
-                      setEditingResource(null);
-                      setFormKey(prev => prev + 1);
-                      fetchResources();
-                    } else {
-                      throw new Error(data.error?.message || 'Failed to save resource');
-                    }
-                  } catch (error) {
-                    toast.error(error instanceof Error ? error.message : 'Failed to save resource');
-                  } finally {
-                    setLoadingResources(false);
-                  }
-                }}>
+                <form key={formKey} className="space-y-8" onSubmit={saveResource}>
                   {editingResource && (
                     <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-center justify-between">
                       <div className="flex items-center gap-2">
@@ -681,6 +748,7 @@ export default function ResourceManagement() {
                       <button
                         type="button"
                         onClick={handleCancelResourceEdit}
+                        disabled={savingResource || uploadingResourceImage || uploadingPDF}
                         className="text-blue-600 hover:text-blue-800 font-bold text-sm cursor-pointer"
                       >
                         Cancel Edit
@@ -752,12 +820,12 @@ export default function ResourceManagement() {
 
                   <div className="space-y-3">
                     <label className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">
-                      Resource URL {!pdfMetadata && <span className="text-red-500">*</span>}
+                      Resource URL {!pdfMetadata && (pdfRemoved || !editingResource?.pdfUrl) && <span className="text-red-500">*</span>}
                     </label>
                     <Input
                       name="url"
                       type="url"
-                      required={!pdfMetadata}
+                      required={!pdfMetadata && (pdfRemoved || !editingResource?.pdfUrl)}
                       placeholder="e.g., https://github.com/cheat-sheets"
                       className="h-14 bg-gray-50 border-0 rounded-2xl"
                       defaultValue={editingResource?.url || ''}
@@ -766,8 +834,10 @@ export default function ResourceManagement() {
 
                   <PDFUploadField
                     key={editingResource ? `edit-${editingResource.id}` : `create-${formKey}`}
+                    onUploadingChange={setUploadingPDF}
                     onUploadComplete={(metadata) => {
                       setPdfMetadata(metadata);
+                      setPdfRemoved(!metadata);
                       if (metadata) {
                         toast.success("PDF uploaded successfully!");
                       }
@@ -776,26 +846,24 @@ export default function ResourceManagement() {
                       toast.error(error);
                     }}
                     existingPDF={pdfMetadata}
-                    disabled={loadingResources}
+                    disabled={savingResource || uploadingResourceImage || uploadingPDF}
                   />
 
                   <div className="space-y-3">
                     <label className="text-xs font-bold text-gray-400 uppercase tracking-widest ml-1">Thumbnail Image</label>
-                    {resourceImagePreview && (
+                    {resourceImagePreview && /^https?:\/\//i.test(resourceImagePreview) && (
                       <div className="relative w-full h-48 rounded-2xl overflow-hidden bg-gray-50 border border-gray-100 flex items-center justify-center">
                         <Image
                           src={resourceImagePreview}
+                          unoptimized
                           alt="Resource Preview"
                           fill
                           className="object-contain"
                         />
                         <button
                           type="button"
-                          onClick={() => {
-                            setResourceImagePreview(null);
-                            const imageUrlInput = document.querySelector('input[name="imageUrl"]') as HTMLInputElement;
-                            if (imageUrlInput) imageUrlInput.value = '';
-                          }}
+                          onClick={() => setResourceImagePreview(null)}
+                          disabled={savingResource || uploadingResourceImage}
                           className="absolute top-2 right-2 p-1.5 bg-red-500 hover:bg-red-600 text-white rounded-full transition-all cursor-pointer shadow-md z-10"
                         >
                           <X className="w-4 h-4" />
@@ -833,10 +901,6 @@ export default function ResourceManagement() {
                                   if (data.success) {
                                     const uploadedUrl = data.data?.url || data.url;
                                     setResourceImagePreview(uploadedUrl);
-                                    const imageUrlInput = document.querySelector('input[name="imageUrl"]') as HTMLInputElement;
-                                    if (imageUrlInput) {
-                                      imageUrlInput.value = uploadedUrl;
-                                    }
                                     toast.success("Image uploaded successfully!");
                                   } else {
                                     toast.error(data.error?.message || "Failed to upload image");
@@ -882,17 +946,18 @@ export default function ResourceManagement() {
                       type="url"
                       placeholder="Paste image URL here..."
                       className="h-14 bg-gray-50 border-0 rounded-2xl"
-                      defaultValue={editingResource?.imageUrl || ''}
+                      value={resourceImagePreview ?? ""}
+                      disabled={savingResource || uploadingResourceImage}
                       onChange={(e) => setResourceImagePreview(e.target.value)}
                     />
                   </div>
 
                   <Button
                     type="submit"
-                    disabled={loadingResources}
+                    disabled={savingResource || uploadingResourceImage || uploadingPDF}
                     className="w-full h-16 bg-[#226CE0] hover:bg-[#334DAF] text-white font-black rounded-3xl text-lg shadow-xl shadow-[#226CE0]/20 cursor-pointer"
                   >
-                    {loadingResources ? 'Saving...' : editingResource ? 'Update Reference' : 'Create Reference'}
+                    {savingResource ? 'Saving...' : editingResource ? 'Update Reference' : 'Create Reference'}
                   </Button>
                 </form>
               </CardContent>
@@ -1008,50 +1073,8 @@ export default function ResourceManagement() {
                     {editingModule ? "Edit Module Checkpoint" : "Add Module Checkpoint"}
                   </h4>
                   <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      setSavingModule(true);
-                      const form = e.currentTarget;
-                      const formData = new FormData(form);
-
-                      try {
-                        const moduleData = {
-                          title: formData.get("modTitle") as string,
-                          description: formData.get("modDesc") as string,
-                          link: formData.get("modLink") as string,
-                          duration: formData.get("modDuration") as string,
-                          order: editingModule ? editingModule.order : modules.length + 1,
-                        };
-
-                        const csrfToken = await getCSRFToken();
-                        const apiUrl = editingModule
-                          ? `/api/learning-paths/modules/${editingModule.id}`
-                          : `/api/learning-paths/${activePathForModules.id}/modules`;
-
-                        const response = await fetch(apiUrl, {
-                          method: editingModule ? "PATCH" : "POST",
-                          headers: {
-                            "Content-Type": "application/json",
-                            "x-csrf-token": csrfToken,
-                          },
-                          body: JSON.stringify(moduleData),
-                        });
-
-                        const data = await response.json();
-                        if (data.success) {
-                          toast.success(editingModule ? "Module updated!" : "Module added!");
-                          form.reset();
-                          setEditingModule(null);
-                          fetchPathModules(activePathForModules.id);
-                        } else {
-                          throw new Error(data.error?.message || "Failed to save module");
-                        }
-                      } catch (error) {
-                        toast.error(error instanceof Error ? error.message : "Error saving module");
-                      } finally {
-                        setSavingModule(false);
-                      }
-                    }}
+                    key={editingModule?.id ?? activePathForModules.id}
+                    onSubmit={saveModule}
                     className="space-y-6"
                   >
                     {editingModule && (
@@ -1439,51 +1462,8 @@ export default function ResourceManagement() {
                   </CardHeader>
                   <CardContent className="p-12">
                     <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        setLoadingPaths(true);
-                        const form = e.currentTarget;
-                        const formData = new FormData(form);
-
-                        try {
-                          const pathData = {
-                            title: formData.get("pathTitle") as string,
-                            description: formData.get("pathDesc") as string,
-                            level: formData.get("pathLevel") as string,
-                            duration: formData.get("pathDuration") as string,
-                            badgeName: (formData.get("pathBadgeName") as string) || undefined,
-                            badgeImageUrl: (formData.get("pathBadgeUrl") as string) || undefined,
-                            hasCertificate: formData.get("hasCertificate") === "on",
-                          };
-
-                          const csrfToken = await getCSRFToken();
-                          const apiUrl = editingPath ? `/api/learning-paths/${editingPath.id}` : "/api/learning-paths";
-                          const method = editingPath ? "PATCH" : "POST";
-
-                          const response = await fetch(apiUrl, {
-                            method,
-                            headers: {
-                              "Content-Type": "application/json",
-                              "x-csrf-token": csrfToken,
-                            },
-                            body: JSON.stringify(pathData),
-                          });
-
-                          const data = await response.json();
-                          if (data.success) {
-                            toast.success(editingPath ? "Learning path updated!" : "Learning path created!");
-                            form.reset();
-                            setEditingPath(null);
-                            fetchLearningPaths();
-                          } else {
-                            throw new Error(data.error?.message || "Failed to save learning path");
-                          }
-                        } catch (error) {
-                          toast.error(error instanceof Error ? error.message : "Error saving path");
-                        } finally {
-                          setLoadingPaths(false);
-                        }
-                      }}
+                      key={editingPath?.id ?? "new-path"}
+                      onSubmit={savePath}
                       className="space-y-8"
                     >
                       {editingPath && (
@@ -1590,10 +1570,10 @@ export default function ResourceManagement() {
 
                       <Button
                         type="submit"
-                        disabled={loadingPaths}
+                        disabled={savingPath}
                         className="w-full h-16 bg-[#226CE0] hover:bg-[#334DAF] text-white font-black rounded-3xl text-lg shadow-xl shadow-[#226CE0]/20 cursor-pointer"
                       >
-                        {loadingPaths ? "Saving..." : editingPath ? "Update Learning Path" : "Create Learning Path"}
+                        {savingPath ? "Saving..." : editingPath ? "Update Learning Path" : "Create Learning Path"}
                       </Button>
                     </form>
                   </CardContent>

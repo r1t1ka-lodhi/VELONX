@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -106,8 +107,8 @@ export default function EventManagement() {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit, submitting: saving } = useFormSubmit(async () => {
+    if (uploadingImage || uploadingPoster) return;
 
     try {
       const dateTime = new Date(`${formData.date}T${formData.time}`);
@@ -146,7 +147,7 @@ export default function EventManagement() {
         toast.error(error.message || 'Failed to save event');
       }
     }
-  };
+  });
 
   const handleEdit = (event: Event) => {
     const eventDate = new Date(event.date);
@@ -798,13 +799,15 @@ export default function EventManagement() {
               <div className="flex gap-4">
                 <Button
                   type="submit"
+                  disabled={saving || uploadingImage || uploadingPoster}
                   className="h-12 px-8 bg-[#226CE0] hover:bg-[#334DAF] text-white font-bold rounded-xl"
                 >
-                  {editingEvent ? 'Update Event' : 'Create Event'}
+                  {saving ? 'Saving…' : editingEvent ? 'Update Event' : 'Create Event'}
                 </Button>
                 <Button
                   type="button"
                   onClick={resetForm}
+                  disabled={saving || uploadingImage || uploadingPoster}
                   variant="outline"
                   className="h-12 px-8 font-bold rounded-xl"
                 >

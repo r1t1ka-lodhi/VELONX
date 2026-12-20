@@ -1,5 +1,7 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
+import { secureFetch } from "@/lib/utils/csrf";
 import { Suspense, useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -58,7 +60,7 @@ function SignupPage() {
         setReferralCodeValidating(true);
         setReferralCodeError(null);
         try {
-            const response = await fetch('/api/referral/validate', {
+            const response = await secureFetch('/api/referral/validate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ code: code.trim() }),
@@ -85,8 +87,7 @@ function SignupPage() {
         if (referralCode.trim()) validateReferralCodeAsync(referralCode.trim());
     };
 
-    const handleSignup = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const { submit: handleSignup } = useFormSubmit(async () => {
         setError(null);
 
         if (!agreedToTerms) { setError("Please agree to the Terms of Service and Privacy Policy"); return; }
@@ -108,7 +109,7 @@ function SignupPage() {
         } finally {
             setLoading(false);
         }
-    };
+    });
 
     const handleGoogleSignup = async () => {
         setLoading(true);

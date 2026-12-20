@@ -1,5 +1,7 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -14,7 +16,6 @@ import toast from "react-hot-toast";
 export default function SubmitProjectPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
-  const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [formData, setFormData] = useState({
     title: '',
@@ -43,34 +44,37 @@ export default function SubmitProjectPage() {
     });
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (formData.techStack.length === 0) {
+  const { submit: handleSubmit, submitting: loading } = useFormSubmit(async () => {
+    const pendingTech = techInput.trim();
+    const techStack = pendingTech && formData.techStack.length < 15
+      ? [...formData.techStack, pendingTech]
+      : formData.techStack;
+    if (techStack.length === 0) {
       toast.error('Please add at least one technology');
       return;
     }
-
-    setLoading(true);
+    const title = formData.title.trim();
+    const description = formData.description.trim();
+    const goals = formData.goals.trim();
+    if (!title || !description || !goals) {
+      toast.error("Enter a project title, description, and goals");
+      return;
+    }
 
     try {
-      const { getCSRFToken } = await import('@/lib/utils/csrf');
-      const csrfToken = await getCSRFToken();
-
-      const response = await fetch('/api/user-requests', {
+      const response = await secureFetch('/api/user-requests', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-csrf-token': csrfToken,
         },
         credentials: 'include',
         body: JSON.stringify({
           type: 'PROJECT_SUBMISSION',
           reason: JSON.stringify({
-            title: formData.title,
-            description: formData.description,
-            techStack: formData.techStack,
-            goals: formData.goals,
+            title,
+            description,
+            techStack,
+            goals,
             teamSize: formData.teamSize,
             githubUrl: formData.githubUrl || undefined,
             submittedBy: session?.user?.id,
@@ -83,15 +87,13 @@ export default function SubmitProjectPage() {
       if (response.ok && data.success) {
         setSubmitted(true);
       } else {
-        toast.error(data.error?.message || 'Failed to submit project idea');
+        toast.error(data.error?.message || (typeof data.error === "string" ? data.error : "Failed to submit project idea"));
       }
     } catch (error) {
       console.error('Submission error:', error);
       toast.error('Failed to submit project idea');
-    } finally {
-      setLoading(false);
     }
-  };
+  });
 
   if (status === 'unauthenticated') {
     router.push('/auth/login');

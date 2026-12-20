@@ -67,11 +67,11 @@ export const updateResourceSchema = z.object({
       message: "Invalid resource type",
     }
   ).optional(),
-  url: z.string().url("Invalid URL format").optional(),
-  imageUrl: z.string().url("Invalid image URL").optional(),
+  url: z.string().url("Invalid URL format").nullable().optional(),
+  imageUrl: z.string().url("Invalid image URL").nullable().optional(),
   accessCount: z.number().int("Access count must be an integer").min(0, "Access count must be non-negative").optional(),
   // PDF fields
-  pdfUrl: z.string().url("Invalid PDF URL").optional(),
+  pdfUrl: z.string().url("Invalid PDF URL").nullable().optional(),
   pdfPublicId: z.string().optional(),
   pdfFileName: z.string().optional(),
   pdfFileSize: z.number().int("File size must be an integer").positive("File size must be positive").optional(),

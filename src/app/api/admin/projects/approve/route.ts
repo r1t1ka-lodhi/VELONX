@@ -3,6 +3,14 @@ import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/middleware/auth.middleware";
 import { handleError } from "@/lib/utils/errors";
 import { notificationService } from "@/lib/services/notification.service";
+import { z } from "zod";
+
+const projectSubmission = z.object({
+  title: z.string().trim().min(1),
+  description: z.string().trim().min(1),
+  techStack: z.array(z.string()).optional(),
+  githubUrl: z.unknown().optional(),
+});
 
 /**
  * POST /api/admin/projects/approve
@@ -91,7 +99,7 @@ export async function POST(request: NextRequest) {
     // Parse project data from reason field
     let projectData;
     try {
-      projectData = JSON.parse(userRequest.reason || "{}");
+      projectData = projectSubmission.parse(JSON.parse(userRequest.reason || "{}"));
     } catch (parseError) {
       return NextResponse.json(
         {
@@ -105,36 +113,39 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Create the project
-    const project = await prisma.project.create({
-      data: {
-        title: projectData.title,
-        description: projectData.description,
-        techStack: projectData.techStack || [],
-        status: "IN_PROGRESS",
-        ownerId: userRequest.userId,
-      },
-      include: {
-        owner: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            image: true,
-          },
+    const githubUrl = z.httpUrl().safeParse(projectData.githubUrl);
+    const project = await prisma.$transaction(async tx => {
+      const review = await tx.userRequest.updateMany({
+        where: { id: requestId, status: "PENDING" },
+        data: {
+          status: "APPROVED",
+          reviewedBy: session.user.id,
+          reviewedAt: new Date(),
         },
-      },
+      });
+      if (review.count === 0) return null;
+
+      return tx.project.create({
+        data: {
+          title: projectData.title,
+          description: projectData.description,
+          techStack: projectData.techStack ?? [],
+          githubUrl: githubUrl.data,
+          status: "IN_PROGRESS",
+          ownerId: userRequest.userId,
+        },
+        include: {
+          owner: { select: { id: true, name: true, email: true, image: true } },
+        },
+      });
     });
 
-    // Update the user request status
-    await prisma.userRequest.update({
-      where: { id: requestId },
-      data: {
-        status: "APPROVED",
-        reviewedBy: session.user.id,
-        reviewedAt: new Date(),
-      },
-    });
+    if (!project) {
+      return NextResponse.json(
+        { success: false, error: { code: "ALREADY_PROCESSED", message: "This request has already been processed" } },
+        { status: 409 }
+      );
+    }
 
     // Create notification for project owner about approval
     try {

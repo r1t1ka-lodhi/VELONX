@@ -1,5 +1,6 @@
 "use client";
 
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -72,14 +73,8 @@ export default function ProjectManagement() {
 
     setDeleting(projectId);
     try {
-      const { getCSRFToken } = await import("@/lib/utils/csrf");
-      const csrfToken = await getCSRFToken();
-
-      const response = await fetch(`/api/projects/${projectId}`, {
+      const response = await secureFetch(`/api/projects/${projectId}`, {
         method: "DELETE",
-        headers: {
-          "x-csrf-token": csrfToken,
-        },
         credentials: "include",
       });
 

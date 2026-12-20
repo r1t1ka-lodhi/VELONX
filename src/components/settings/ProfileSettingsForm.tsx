@@ -1,5 +1,7 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState, useEffect, FormEvent } from "react";
 import { useSession } from "next-auth/react";
 import { Button } from "@/components/ui/button";
@@ -134,14 +136,10 @@ export default function ProfileSettingsForm({ initialData }: ProfileSettingsForm
       reader.readAsDataURL(file);
     });
 
-    const { getCSRFToken } = await import("@/lib/utils/csrf");
-    const csrfToken = await getCSRFToken();
-
-    const response = await fetch("/api/user/profile/upload", {
+    const response = await secureFetch("/api/user/profile/upload", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-csrf-token": csrfToken,
       },
       body: JSON.stringify({ image: base64 }),
     });
@@ -162,14 +160,10 @@ export default function ProfileSettingsForm({ initialData }: ProfileSettingsForm
       reader.readAsDataURL(file);
     });
 
-    const { getCSRFToken } = await import("@/lib/utils/csrf");
-    const csrfToken = await getCSRFToken();
-
-    const response = await fetch("/api/user/profile/upload", {
+    const response = await secureFetch("/api/user/profile/upload", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-csrf-token": csrfToken,
       },
       body: JSON.stringify({ image: base64 }),
     });
@@ -205,14 +199,10 @@ export default function ProfileSettingsForm({ initialData }: ProfileSettingsForm
         reader.readAsDataURL(file);
       });
 
-      const { getCSRFToken } = await import("@/lib/utils/csrf");
-      const csrfToken = await getCSRFToken();
-
-      const response = await fetch("/api/user/profile/upload-resume", {
+      const response = await secureFetch("/api/user/profile/upload-resume", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-csrf-token": csrfToken,
         },
         body: JSON.stringify({ resume: base64, fileName: file.name }),
       });
@@ -244,9 +234,8 @@ export default function ProfileSettingsForm({ initialData }: ProfileSettingsForm
     return Object.keys(errors).length === 0;
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!validateForm()) return;
+  const { submit: handleSubmit } = useFormSubmit(async () => {
+    if (isResumeUploading || !validateForm()) return;
 
     setFormState((prev) => ({
       ...prev,
@@ -256,9 +245,6 @@ export default function ProfileSettingsForm({ initialData }: ProfileSettingsForm
     }));
 
     try {
-      const { getCSRFToken } = await import("@/lib/utils/csrf");
-      const csrfToken = await getCSRFToken();
-
       // Format skills as array
       const skillsArray = formState.skills
         ? formState.skills
@@ -267,11 +253,10 @@ export default function ProfileSettingsForm({ initialData }: ProfileSettingsForm
             .filter(Boolean)
         : [];
 
-      const response = await fetch("/api/user/profile", {
+      const response = await secureFetch("/api/user/profile", {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          "x-csrf-token": csrfToken,
         },
         body: JSON.stringify({
           name: formState.name.trim(),
@@ -337,7 +322,7 @@ export default function ProfileSettingsForm({ initialData }: ProfileSettingsForm
         error: error.message || "An error occurred",
       }));
     }
-  };
+  });
 
   const handleCancel = () => {
     setFormState((prev) => ({
@@ -560,7 +545,7 @@ export default function ProfileSettingsForm({ initialData }: ProfileSettingsForm
       <div className="flex gap-3 pt-4">
         <Button
           type="submit"
-          disabled={formState.isLoading || !hasChanges}
+          disabled={formState.isLoading || isResumeUploading || !hasChanges}
           className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-xl"
         >
           {formState.isLoading ? (

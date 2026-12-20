@@ -1,10 +1,11 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState, useEffect, useCallback } from "react";
 import { Plus, Edit2, Trash2, Loader2, Megaphone, Image as ImageIcon, ToggleLeft, ToggleRight, X, Check, Eye, MousePointerClick } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import toast from "react-hot-toast";
-import { getCSRFToken } from "@/lib/utils/csrf";
+import { secureFetch } from "@/lib/utils/csrf";
 import { useDragAndDrop } from "@/lib/hooks/useDragAndDrop";
 import { BannerCard } from "@/components/banner/BannerPopup";
 
@@ -85,7 +86,6 @@ export default function BannerManager() {
   const [showForm, setShowForm] = useState(false);
   const [editBanner, setEditBanner] = useState<Banner | null>(null);
   const [form, setForm] = useState(emptyForm);
-  const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
 
   const fetchBanners = useCallback(async () => {
@@ -107,8 +107,7 @@ export default function BannerManager() {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("folder", "velonx/banners");
-      const csrfToken = await getCSRFToken();
-      const res = await fetch("/api/upload", { method: "POST", body: fd, headers: { "x-csrf-token": csrfToken } });
+      const res = await secureFetch("/api/upload", { method: "POST", body: fd });
       const json = await res.json();
       if (json.success) { setForm(f => ({ ...f, imageUrl: json.url })); toast.success("Image uploaded"); }
       else toast.error(json.error?.message || "Upload failed");
@@ -143,22 +142,20 @@ export default function BannerManager() {
   };
 
   const sendJson = async (url: string, method: string, body?: unknown) => {
-    const csrfToken = await getCSRFToken();
-    const res = await fetch(url, {
+    const res = await secureFetch(url, {
       method,
-      headers: { "Content-Type": "application/json", "x-csrf-token": csrfToken },
+      headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return res.json();
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSave, submitting: saving } = useFormSubmit(async () => {
+    if (uploadingImage) return;
     if ((form.ctaText.trim() === "") !== (form.ctaUrl.trim() === "")) {
       toast.error("Button text and link must both be set, or both left empty");
       return;
     }
-    setSaving(true);
     try {
       const body = {
         title: form.title,
@@ -187,8 +184,7 @@ export default function BannerManager() {
         toast.error(json.error?.message || "Save failed");
       }
     } catch { toast.error("Save failed"); }
-    finally { setSaving(false); }
-  };
+  });
 
   const handleToggle = async (b: Banner) => {
     try {

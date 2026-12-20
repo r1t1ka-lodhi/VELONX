@@ -1,5 +1,6 @@
 'use client';
 
+import { secureFetch } from "@/lib/utils/csrf";
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { ApiClientError } from '@/lib/api/client';
 import toast from 'react-hot-toast';
@@ -235,7 +236,7 @@ export function useGroupMembers(groupId: string | null, initialMembers?: any[]):
     setIsManagingRequest(true);
 
     try {
-      const response = await fetch(`/api/community/groups/requests/${requestId}/approve`, {
+      const response = await secureFetch(`/api/community/groups/requests/${requestId}/approve`, {
         method: 'POST',
       });
 
@@ -276,7 +277,7 @@ export function useGroupMembers(groupId: string | null, initialMembers?: any[]):
     setIsManagingRequest(true);
 
     try {
-      const response = await fetch(`/api/community/groups/requests/${requestId}/reject`, {
+      const response = await secureFetch(`/api/community/groups/requests/${requestId}/reject`, {
         method: 'POST',
       });
 

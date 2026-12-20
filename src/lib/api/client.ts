@@ -23,7 +23,7 @@ import type {
   NotificationListResponse,
   NotificationFilters,
 } from './types';
-import { getCSRFToken, clearCSRFToken } from '@/lib/utils/csrf';
+import { secureFetch } from '@/lib/utils/csrf';
 
 // Custom error class for API errors
 export class ApiClientError extends Error {
@@ -42,10 +42,8 @@ export class ApiClientError extends Error {
 async function fetchApi<T>(
   url: string,
   options?: RequestInit,
-  isRetry = false
 ): Promise<T> {
   try {
-    const method = options?.method?.toUpperCase() || 'GET';
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
@@ -59,18 +57,7 @@ async function fetchApi<T>(
       });
     }
     
-    // Add CSRF token for state-changing requests
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-      try {
-        const csrfToken = await getCSRFToken();
-        headers['x-csrf-token'] = csrfToken;
-      } catch (error) {
-        console.error('[API Client] Failed to get CSRF token:', error);
-        // Continue without CSRF token - server will reject if required
-      }
-    }
-    
-    const response = await fetch(url, {
+    const response = await secureFetch(url, {
       ...options,
       headers,
       credentials: 'include', // Include cookies for CSRF token
@@ -95,18 +82,11 @@ async function fetchApi<T>(
     }
 
     if (!response.ok) {
-      // Special handling for 403 Forbidden (likely CSRF failure)
-      if (response.status === 403 && !isRetry && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-        console.warn('[API Client] 403 Forbidden detected, possibly CSRF failure. Retrying with fresh token...');
-        clearCSRFToken();
-        return fetchApi<T>(url, options, true);
-      }
-
       const error = data as ApiError;
       throw new ApiClientError(
         response.status,
         error?.error?.code || 'API_ERROR',
-        error?.error?.message || 'An error occurred during the request',
+        (typeof error?.error === 'string' ? error.error : error?.error?.message) || 'An error occurred during the request',
         error?.error?.details
       );
     }

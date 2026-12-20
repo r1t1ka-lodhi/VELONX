@@ -199,7 +199,7 @@ export class BlogService {
       title?: string;
       content?: string;
       excerpt?: string;
-      imageUrl?: string;
+      imageUrl?: string | null;
       tags?: string[];
       status?: string;
       publishedAt?: string;

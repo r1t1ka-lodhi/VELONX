@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import { useState } from "react";
 import {
   Dialog,
@@ -19,7 +20,7 @@ import { Loader2, Lock, Globe } from "lucide-react";
 interface CreateGroupDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreateGroup: (data: CreateGroupFormData) => Promise<void>;
+  onCreateGroup: (data: CreateGroupFormData) => Promise<boolean>;
 }
 
 export interface CreateGroupFormData {
@@ -49,7 +50,6 @@ export default function CreateGroupDialog({
     imageUrl: ""
   });
   const [errors, setErrors] = useState<Partial<Record<keyof CreateGroupFormData, string>>>({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const validateForm = (): boolean => {
     const newErrors: Partial<Record<keyof CreateGroupFormData, string>> = {};
@@ -85,22 +85,20 @@ export default function CreateGroupDialog({
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const { submit: handleSubmit, submitting: isSubmitting } = useFormSubmit(async () => {
 
     if (!validateForm()) {
       return;
     }
 
-    setIsSubmitting(true);
-
     try {
-      await onCreateGroup({
+      const created = await onCreateGroup({
         ...formData,
         name: formData.name.trim(),
         description: formData.description.trim(),
         imageUrl: formData.imageUrl?.trim() || undefined
       });
+      if (!created) return;
 
       // Reset form on success
       setFormData({
@@ -114,10 +112,8 @@ export default function CreateGroupDialog({
     } catch (error) {
       console.error("Failed to create group:", error);
       // Error handling is done by the parent component
-    } finally {
-      setIsSubmitting(false);
     }
-  };
+  });
 
   const handleOpenChange = (newOpen: boolean) => {
     if (!isSubmitting) {

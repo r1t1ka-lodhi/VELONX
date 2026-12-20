@@ -1,5 +1,6 @@
 'use client';
 
+import { useFormSubmit } from "@/lib/hooks/useFormSubmit";
 import * as React from 'react';
 import { Suspense } from 'react';
 import Image from 'next/image';
@@ -20,7 +21,7 @@ import { ResourceCategory, ResourceType } from '@/lib/types/resources.types';
 import { ScreenReaderAnnouncer } from '@/components/screen-reader-announcer';
 import { cn } from '@/lib/utils';
 import toast from 'react-hot-toast';
-import { getCSRFToken } from '@/lib/utils/csrf';
+import { secureFetch } from '@/lib/utils/csrf';
 import { resourcesApi } from '@/lib/api/client';
 import type { Resource } from '@/lib/api/types';
 
@@ -83,19 +84,16 @@ function ResourcesPage() {
   const [creatingPath, setCreatingPath] = React.useState(false);
   const [pathFilter, setPathFilter] = React.useState<'all' | 'official' | 'custom'>('all');
 
-  const handleCreatePath = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const { submit: handleCreatePath } = useFormSubmit(async (e: React.FormEvent<HTMLFormElement>) => {
     setCreatingPath(true);
     const form = e.currentTarget;
     const formData = new FormData(form);
 
     try {
-      const csrfToken = await getCSRFToken();
-      const response = await fetch('/api/learning-paths', {
+      const response = await secureFetch('/api/learning-paths', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-csrf-token': csrfToken,
         },
         body: JSON.stringify({
           title: formData.get('title'),
@@ -119,7 +117,7 @@ function ResourcesPage() {
     } finally {
       setCreatingPath(false);
     }
-  };
+  });
 
   // Screen reader announcements
   const [announcement, setAnnouncement] = React.useState('');
