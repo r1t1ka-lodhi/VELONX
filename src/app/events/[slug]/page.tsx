@@ -1,6 +1,10 @@
 import { Metadata } from "next";
 import EventDetailClient from "./EventDetailClient";
 import { eventService } from "@/lib/services/event.service";
+import { auth } from "@/auth";
+import { eventForViewer } from "@/lib/utils/event-visibility";
+
+export const dynamic = "force-dynamic";
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -72,10 +76,10 @@ export default async function EventDetailPage({ params }: Props) {
   let event: any = null;
 
   try {
-    const dbEvent = await eventService.getEventById(decodedSlug);
+    const [dbEvent, session] = await Promise.all([eventService.getEventById(decodedSlug), auth()]);
     if (dbEvent) {
       // Serialize Date properties to satisfy Next.js page props transition
-      event = JSON.parse(JSON.stringify(dbEvent));
+      event = JSON.parse(JSON.stringify(eventForViewer(dbEvent, session?.user)));
     }
   } catch (err) {
     console.error("Failed server-side fetch of event:", err);

@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eventService } from "@/lib/services/event.service";
-import { requireAdmin } from "@/lib/middleware/auth.middleware";
+import { requireAdmin, requireAuth } from "@/lib/middleware/auth.middleware";
 import { handleError } from "@/lib/utils/errors";
 import { updateEventSchema } from "@/lib/validations/event";
+import { eventForViewer } from "@/lib/utils/event-visibility";
 
 /**
  * GET /api/events/[id]
@@ -15,14 +16,15 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const event = await eventService.getEventById(id);
+    const [event, session] = await Promise.all([eventService.getEventById(id), requireAuth()]);
+    const viewer = session instanceof NextResponse ? undefined : session.user;
     
     return NextResponse.json(
       {
         success: true,
-        data: event,
+        data: eventForViewer(event, viewer),
       },
-      { status: 200 }
+      { status: 200, headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {
     return handleError(error);

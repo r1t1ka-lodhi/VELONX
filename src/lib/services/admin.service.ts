@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { NotFoundError } from "@/lib/utils/errors";
+import { ConflictError, NotFoundError } from "@/lib/utils/errors";
 import { notificationService } from "./notification.service";
 
 /**
@@ -166,27 +166,34 @@ export class AdminService {
       throw new NotFoundError("User request");
     }
 
-    // Update request status to REJECTED
-    const updatedRequest = await prisma.userRequest.update({
-      where: { id: requestId },
-      data: {
-        status: "REJECTED",
-        reason: reason || "Request rejected by admin",
-        reviewedBy: adminId,
-        reviewedAt: new Date(),
-      },
-      include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            image: true,
-            role: true,
+    let updatedRequest;
+    try {
+      updatedRequest = await prisma.userRequest.update({
+        where: { id: requestId, status: "PENDING" },
+        data: {
+          status: "REJECTED",
+          reason: reason || "Request rejected by admin",
+          reviewedBy: adminId,
+          reviewedAt: new Date(),
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              image: true,
+              role: true,
+            },
           },
         },
-      },
-    });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+        throw new ConflictError("This request has already been processed");
+      }
+      throw error;
+    }
 
     // Create notification for project rejection
     if (request.type === 'PROJECT_SUBMISSION') {

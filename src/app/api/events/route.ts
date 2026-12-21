@@ -4,6 +4,7 @@ import { requireAuth, requireAdmin } from "@/lib/middleware/auth.middleware";
 import { handleError } from "@/lib/utils/errors";
 import { createEventSchema, eventQuerySchema } from "@/lib/validations/event";
 import { computeRegistrationStatus } from "@/lib/utils/event-helpers";
+import { eventForViewer } from "@/lib/utils/event-visibility";
 import type {} from "@/lib/api/types";
 import { InstantEmailService } from "@/lib/services/instant-email.service";
 
@@ -21,11 +22,11 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     
     // Check if user is authenticated (optional)
-    let userId: string | undefined;
+    let viewer: { id?: string; role?: string } | undefined;
     try {
       const sessionOrResponse = await requireAuth();
       if (!(sessionOrResponse instanceof NextResponse)) {
-        userId = sessionOrResponse.user.id;
+        viewer = sessionOrResponse.user;
       }
     } catch {
       // User not authenticated, continue without userId
@@ -46,6 +47,7 @@ export async function GET(request: NextRequest) {
     
     const result = await eventService.listEvents(queryParams);
     const { prisma } = await import("@/lib/prisma");
+    const userId = viewer?.id;
     
     // Fetch all user registrations for these events in a single batched query
     const registeredEventIds = new Set<string>();
@@ -72,10 +74,9 @@ export async function GET(request: NextRequest) {
         const isUserRegistered = userId ? registeredEventIds.has(event.id) : false;
         
         return {
-          ...event,
+          ...eventForViewer(event, viewer, isUserRegistered),
           isRegistrationClosed: !statusInfo.isOpen,
           registrationClosureReason: statusInfo.reason,
-          isUserRegistered,
         };
       })
     );
@@ -112,7 +113,7 @@ export async function GET(request: NextRequest) {
           },
         },
       },
-      { status: 200 }
+      { status: 200, headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {
     return handleError(error);
@@ -167,7 +168,6 @@ export async function POST(request: NextRequest) {
         description: event.description,
         date: event.date,
         location: event.location ?? undefined,
-        meetingLink: event.meetingLink ?? undefined,
         type: event.type,
       },
     }).catch((err) => console.error('[Event] Instant email dispatch failed:', err));

@@ -59,7 +59,7 @@ export default function LoginPage() {
                 role,
                 redirect: false,
             });
-            if (result?.ok) {
+            if (result?.ok && !result.error) {
                 await new Promise(resolve => setTimeout(resolve, 800));
                 const destination = role === "admin" ? "/dashboard/admin" : (callbackUrl ?? "/home");
                 router.push(destination);

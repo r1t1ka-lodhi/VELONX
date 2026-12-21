@@ -45,7 +45,7 @@ export async function GET(
         success: true,
         data: exportData,
       },
-      { status: 200 }
+      { status: 200, headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {
     return handleError(error);
